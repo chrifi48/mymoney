@@ -1,0 +1,94 @@
+{
+  "name": "mymoney",
+  "productName": "MyMoney",
+  "version": "1.5.1",
+  "description": "Offline personal finance manager: income, expenses, accounts, budgets, goals and debts.",
+  "main": "src/main/main.js",
+  "author": "MyMoney",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "test": "node test/logic.test.js && node test/i18n.test.js && node test/security.unit.test.js && node test/auth.unit.test.js && node test/gold.test.js && node test/notif.test.js && node test/updater.test.js && node test/release.test.js",
+    "dist": "electron-builder",
+    "dist:win": "electron-builder --win nsis --publish never",
+    "dist:mac": "electron-builder --mac dmg",
+    "dist:linux": "electron-builder --linux AppImage",
+    "test:e2e": "electron test/smoke.js",
+    "test:security": "electron test/security.js",
+    "audit": "npm audit --omit=dev",
+    "dist:portable": "electron-builder --win portable --publish never",
+    "release": "node scripts/release.js"
+  },
+  "devDependencies": {
+    "@electron/fuses": "2.1.3",
+    "electron": "45.8.1",
+    "electron-builder": "26.18.0",
+    "qrcode-generator": "2.0.4"
+  },
+  "build": {
+    "appId": "com.mymoney.app",
+    "productName": "MyMoney",
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "signAndEditExecutable": false,
+      "verifyUpdateCodeSignature": false
+    },
+    "mac": {
+      "target": "dmg",
+      "category": "public.app-category.finance"
+    },
+    "linux": {
+      "target": "AppImage",
+      "category": "Office"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "MyMoney",
+      "deleteAppDataOnUninstall": false,
+      "runAfterFinish": true,
+      "artifactName": "MyMoney-Setup-${version}.exe",
+      "include": "build/installer.nsh"
+    },
+    "afterPack": "build/afterPack.js",
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "chrifi48",
+        "repo": "mymoney",
+        "releaseType": "release"
+      }
+    ],
+    "portable": {
+      "artifactName": "MyMoney-${version}-portable-no-auto-update.exe"
+    }
+  },
+  "overrides": {
+    "glob": "15.0.5",
+    "minimatch": "11.0.13",
+    "semver": "7.8.6",
+    "tar": "8.1.9"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11",
+    "nodemailer": "10.6.7"
+  }
+}

@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <!-- Strict CSP (the main process also sends it as a header, adding frame-ancestors, which browsers ignore inside <meta>). No inline scripts, no inline styles, no network. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MyMoney</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-ic">💰</span> MyMoney</div>
+      <button class="btn primary add-big" id="add-btn"><span>＋ <span id="add-label">Add</span></span><kbd id="add-hint">Ctrl+N</kbd></button>
+      <nav id="nav" aria-label="Main"></nav>
+      <div class="grow"></div>
+      <button class="btn ghost full" id="eye-btn" aria-pressed="false"></button>
+      <button class="btn ghost full" id="lock-btn"></button>
+      <button class="btn ghost full" id="logout-btn"></button>
+    </aside>
+    <div class="content">
+      <div class="topbar" id="topbar">
+        <button class="bell" id="bell-btn" type="button" aria-expanded="false"><span aria-hidden="true">🔔</span><b id="bell-badge" class="bell-badge" hidden></b></button>
+        <div class="np-panel" id="bell-panel" role="dialog" hidden></div>
+      </div>
+      <main id="view" tabindex="-1"></main>
+    </div>
+  </div>
+  <button class="fab" id="fab" aria-label="Add transaction">＋</button>
+  <div id="banners" aria-live="polite"></div>
+  <div id="modal-root"></div>
+  <div id="toasts" aria-live="polite"></div>
+  <div id="lock" class="lock" hidden></div>
+
+  <script src="js/core.js"></script>
+  <script src="js/i18n.js"></script>
+  <script src="js/ui.js"></script>
+  <script src="js/views.js"></script>
+  <script src="vendor/qrcode.js"></script>
+  <script src="js/app.js"></script>
+  <script src="js/gold.js"></script>
+  <script src="../notifications/catalog.js"></script>
+  <script src="js/notif.js"></script>
+  <script src="js/secure.js"></script>
+  <script src="js/auth.js"></script>
+</body>
+</html>
