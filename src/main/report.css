@@ -1,0 +1,7 @@
+/* Stylesheet for the PDF report (loaded from a file so the strict CSP needs no inline styles). */
+body{font-family:'Segoe UI',Tahoma,Arial,sans-serif;color:#0f172a;margin:0;font-size:12px}
+h1{font-size:22px;margin:0 0 2px} h2{font-size:14px;margin:22px 0 6px;border-bottom:2px solid #e2e8f0;padding-bottom:4px} .sub{color:#64748b;margin-bottom:14px}
+table{width:100%;border-collapse:collapse} th,td{padding:5px 6px;border-bottom:1px solid #e2e8f0;text-align:start} td.r,th.r{text-align:end}
+.kpi{display:flex;gap:10px;margin:10px 0}.kpi div{flex:1;border:1px solid #e2e8f0;border-radius:8px;padding:8px}.kpi b{display:block;font-size:16px;margin-top:2px}
+.g{color:#15803d}.r2{color:#b91c1c} .wcol{width:35%} svg.pb{display:block;width:100%;height:6px}
+.rk{font:700 22px/1.6 Consolas,monospace;letter-spacing:.06em;border:2px dashed #94a3b8;padding:16px;border-radius:10px;text-align:center;margin-top:30px}

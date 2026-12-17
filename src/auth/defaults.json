@@ -1,0 +1,4 @@
+{
+  "_comment": "Defaults pre-filled the first time. They are copied into the user's own (encrypted) settings and can be changed there; nothing in the code logic depends on these values.",
+  "email": "filoma562@gmail.com"
+}

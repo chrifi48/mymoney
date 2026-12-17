@@ -1,0 +1,50 @@
+# dependencies and build output
+node_modules/
+dist/
+out/
+release/
+*.tgz
+
+# secrets and credentials (never commit these)
+.env
+.env.*
+*.pem
+*.pfx
+*.p12
+*.key
+*.cer
+*.crt
+*.jks
+.npmrc
+secrets/
+gh-token*
+*token*.txt
+
+# real user data, backups, attachments (the app keeps them in %APPDATA%/MyMoney, never in the project)
+mymoney-*
+*.mymoney
+*.att
+backups/
+attachments/
+*.bak
+*.damaged-*
+*.plain-old
+*.enc-new
+*.acct-new
+data/
+userData/
+
+# logs and temp
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+*.tmp
+*.swp
+test-output/
+shots/
+
+# editor / assistant local files (can contain local paths and permissions)
+.claude/
+.vscode/
+.idea/
