@@ -1,19 +1,20 @@
 {
   "name": "mymoney",
   "productName": "MyMoney",
-  "version": "1.5.1",
+  "version": "1.10.0",
   "description": "Offline personal finance manager: income, expenses, accounts, budgets, goals and debts.",
   "main": "src/main/main.js",
   "author": "MyMoney",
   "license": "MIT",
   "scripts": {
     "start": "electron .",
-    "test": "node test/logic.test.js && node test/i18n.test.js && node test/security.unit.test.js && node test/auth.unit.test.js && node test/gold.test.js && node test/notif.test.js && node test/updater.test.js && node test/release.test.js",
+    "test": "node test/logic.test.js && node test/i18n.test.js && node test/security.unit.test.js && node test/auth.unit.test.js && node test/gold.test.js && node test/notif.test.js && node test/updater.test.js && node test/release.test.js && node test/invoice.test.js && node test/mods.test.js && node test/more.test.js",
     "dist": "electron-builder",
     "dist:win": "electron-builder --win nsis --publish never",
     "dist:mac": "electron-builder --mac dmg",
     "dist:linux": "electron-builder --linux AppImage",
     "test:e2e": "electron test/smoke.js",
+    "test:invoice": "electron test/invoice.e2e.js",
     "test:security": "electron test/security.js",
     "audit": "npm audit --omit=dev",
     "dist:portable": "electron-builder --win portable --publish never",
@@ -21,6 +22,10 @@
   },
   "devDependencies": {
     "@electron/fuses": "2.1.3",
+    "@tesseract.js-data/ara": "1.0.0",
+    "@tesseract.js-data/eng": "1.0.0",
+    "@tesseract.js-data/fra": "1.0.0",
+    "axe-core": "^4.14.1",
     "electron": "45.8.1",
     "electron-builder": "26.18.0",
     "qrcode-generator": "2.0.4"
@@ -30,7 +35,11 @@
     "productName": "MyMoney",
     "files": [
       "src/**/*",
-      "package.json"
+      "package.json",
+      "!node_modules/tesseract.js-core/tesseract-core.*",
+      "!node_modules/tesseract.js-core/tesseract-core-simd.*",
+      "!node_modules/@tesseract.js-data/**",
+      "!node_modules/pdfjs-dist/**"
     ],
     "directories": {
       "output": "dist"
@@ -79,7 +88,23 @@
     ],
     "portable": {
       "artifactName": "MyMoney-${version}-portable-no-auto-update.exe"
-    }
+    },
+    "asarUnpack": [
+      "node_modules/tesseract.js/**",
+      "node_modules/tesseract.js-core/**",
+      "node_modules/bmp-js/**",
+      "node_modules/idb-keyval/**",
+      "node_modules/is-url/**",
+      "node_modules/node-fetch/**",
+      "node_modules/opencollective-postinstall/**",
+      "node_modules/regenerator-runtime/**",
+      "node_modules/wasm-feature-detect/**",
+      "node_modules/zlibjs/**",
+      "node_modules/whatwg-url/**",
+      "node_modules/tr46/**",
+      "node_modules/webidl-conversions/**",
+      "src/invoice/tessdata/**"
+    ]
   },
   "overrides": {
     "glob": "15.0.5",
@@ -89,6 +114,8 @@
   },
   "dependencies": {
     "electron-updater": "6.8.11",
-    "nodemailer": "10.6.7"
+    "nodemailer": "10.6.7",
+    "pdfjs-dist": "5.4.149",
+    "tesseract.js": "6.0.1"
   }
 }

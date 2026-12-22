@@ -46,12 +46,14 @@ const MASK = '••••';
 
   // ---------- toast ----------
   function toast(msg, kind) {
-    const host = $('#toasts'); if (!host) return;
+    const host = $('#toasts'); if (!host) return null;
     const el = document.createElement('div');
     el.className = 'toast ' + (kind || 'info');
     el.textContent = msg;
     host.appendChild(el);
-    setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 300); }, 4200);
+    setTimeout(() => { if (el.dataset.keep) return; el.classList.add('out'); setTimeout(() => el.remove(), 300); }, 4200);
+    if (root.App && root.App.undo && root.App.undo.noteToast) root.App.undo.noteToast(el);
+    return el;
   }
 
   // ---------- modal ----------
@@ -64,7 +66,7 @@ const MASK = '••••';
     const host = $('#modal-root');
     const wrap = document.createElement('div');
     wrap.className = 'modal-backdrop';
-    wrap.innerHTML = html`<div class="modal ${o.wide ? 'wide' : ''}" role="dialog" aria-modal="true" aria-label="${o.title}">
+    wrap.innerHTML = html`<div class="modal ${o.wide ? 'wide' : ''} ${o.cls || ''}" role="dialog" aria-modal="true" aria-label="${o.title}">
       <div class="modal-head"><h3>${o.title}</h3>${o.persistent ? '' : html`<button type="button" class="icon-btn" data-modal-close aria-label="Close">✕</button>`}</div>
       <form class="modal-body" novalidate>${o.body}
         <div class="modal-foot">
@@ -140,7 +142,7 @@ const MASK = '••••';
       return html`<polyline points="${pts}" fill="none" stroke="${s.color}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
         ${s.values.map((v, i) => html`<circle cx="${x(i)}" cy="${y(v)}" r="3.5" fill="${s.color}"><title>${s.name} - ${labels[i]}: ${money(v)}</title></circle>`)}`;
     });
-    return html`<svg viewBox="0 0 ${W} ${H}" class="chart" role="img">${grid}${xl}${lines}</svg>`;
+    return html`<svg viewBox="0 0 ${W} ${H}" class="chart" role="img" aria-label="${t('a11y.chart')}">${grid}${xl}${lines}</svg>`;
   }
   /** Grouped bar chart (two series). */
   function barChart(series, labels) {
@@ -154,7 +156,7 @@ const MASK = '••••';
       return html`${series.map((s, k) => html`<rect x="${gx + k * bw}" y="${y(s.values[i])}" width="${bw - 1}" height="${Math.max(0, T + ih - y(s.values[i]))}" rx="2" fill="${s.color}"><title>${s.name} - ${l}: ${money(s.values[i])}</title></rect>`)}
         <text x="${L + i * gw + gw / 2}" y="${H - 8}" text-anchor="middle" class="axis">${l}</text>`;
     });
-    return html`<svg viewBox="0 0 ${W} ${H}" class="chart" role="img">${grid}${bars}</svg>`;
+    return html`<svg viewBox="0 0 ${W} ${H}" class="chart" role="img" aria-label="${t('a11y.chart')}">${grid}${bars}</svg>`;
   }
 
   // ---------- dynamic styles without inline style attributes ----------

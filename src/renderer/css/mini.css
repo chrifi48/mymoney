@@ -1,0 +1,13 @@
+:root { color-scheme: light dark; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 13px/1.4 "Segoe UI", system-ui, "Noto Sans Arabic", Tahoma, sans-serif; background: #f8fafc; color: #0f172a; height: 100vh; overflow: hidden; user-select: none; }
+body.dark { background: #0f172a; color: #e2e8f0; }
+.bar { -webkit-app-region: drag; display: flex; justify-content: space-between; align-items: center; padding: 4px 8px; font-size: 11px; opacity: .85; }
+.btns { -webkit-app-region: no-drag; display: flex; gap: 2px; }
+.btns button { border: 0; background: transparent; color: inherit; width: 24px; height: 22px; border-radius: 6px; cursor: pointer; font-size: 15px; }
+.btns button:hover, .btns button:focus-visible { background: rgba(100, 116, 139, .3); outline: none; }
+main { padding: 4px 12px 10px; } .k { font-size: 11px; opacity: .75; } .v { font-size: 26px; font-weight: 700; letter-spacing: .01em; margin: 0 0 6px; }
+form { display: flex; gap: 6px; margin: 4px 0 6px; } input { flex: 1; min-width: 0; padding: 6px 8px; border-radius: 8px; border: 1px solid #94a3b8; background: transparent; color: inherit; font: inherit; user-select: text; }
+input:focus-visible, .primary:focus-visible { outline: 2px solid #4f46e5; outline-offset: 1px; }
+.primary { border: 0; border-radius: 8px; background: #4f46e5; color: #fff; padding: 6px 12px; cursor: pointer; font: inherit; font-weight: 600; }
+.next { font-size: 12px; } .locked { text-align: center; padding-top: 14px; } .lock { font-size: 34px; }

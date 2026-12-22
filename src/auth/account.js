@@ -34,6 +34,7 @@ const defaults = () => ({
   lastLogin: 0,
   log: [],                                     // [{t, type, meta}]
   nc: [],                                      // notification centre items (90 days)
+  inv: { watch: '', seen: [] },                // factures: the watched folder (chosen by the user in a dialog) and files already offered
 });
 
 const str = (v, max, d = '') => (typeof v === 'string' ? v.replace(/[\u0000-\u001F\u007F]/g, ' ').slice(0, max) : d);
@@ -71,6 +72,7 @@ function sanitize(a) {
     const meta = {}; if (e.meta && typeof e.meta === 'object') Object.keys(e.meta).slice(0, 6).forEach((k) => { const v = e.meta[k]; if (typeof v === 'number' || typeof v === 'boolean') meta[k] = v; else if (typeof v === 'string') meta[k] = v.slice(0, 40); });
     return { t: Math.floor(e.t), type: str(e.type, 30), meta };
   });
+  const iv = a.inv && typeof a.inv === 'object' ? a.inv : {}; o.inv = { watch: str(iv.watch, 260), seen: (Array.isArray(iv.seen) ? iv.seen : []).filter((x) => HEX(16).test(x || '')).slice(-1000) };
   o.nc = (Array.isArray(a.nc) ? a.nc : []).filter((e) => e && HEX(16).test(e.id || '') && Number.isFinite(e.t) && typeof e.type === 'string').slice(-400).map(cleanNc);
   return o;
 }

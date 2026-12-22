@@ -84,7 +84,7 @@
             <td class="r"><b>${money(r.value)}</b><div class="muted small">${r.priceDate ? dateFmt(r.priceDate, { day: 'numeric', month: 'short' }) : '—'}</div></td>
             <td class="r hide-sm">${plBadge(r.pl, r.plPct)}</td>
             <td class="row-actions"><button class="icon-btn" data-act="sell-gold" data-id="${r.item.id}" title="${t('g.sell')}">💱</button><button class="icon-btn" data-act="edit-gold" data-id="${r.item.id}" title="${t('edit')}">✎</button><button class="icon-btn" data-act="del-gold" data-id="${r.item.id}" title="${t('delete')}">🗑</button></td></tr>`)}
-          </tbody></table></div>` : html`<div class="empty">${t('g.none')}</div>`}
+          </tbody></table></div>` : App.ux.empty({ art: 'account', title: t('em.gold.t'), text: t('g.none'), label: t('g.add'), act: 'add-gold', help: 'gold' })}
         ${accts.filter((a) => a.oldValue > 0).map((a) => html`<p class="muted small">${acctName(a)} · ${t('g.oldValue')}: ${money(a.oldValue)}</p>`)}
       </section>
 

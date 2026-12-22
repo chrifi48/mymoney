@@ -13,7 +13,7 @@
     budgetYm: '', rep: { mode: 'month', ym: '', year: 0 },
   };
   const App = (root.App = Object.assign(root.App || {}, { S }));
-  const NAV = [['dashboard', '📊'], ['transactions', '🧾'], ['accounts', '🏦'], ['gold', '🪙'], ['budget', '🧮'], ['goals', '🎯'], ['debts', '🤝'], ['reports', '📈'], ['settings', '⚙️']];
+  const NAV = [['dashboard', '📊'], ['transactions', '🧾'], ['invoices', '📎'], ['accounts', '🏦'], ['gold', '🪙'], ['budget', '🧮'], ['goals', '🎯'], ['debts', '🤝'], ['reports', '📈'], ['settings', '⚙️']];
 
   // ======================================================================
   // persistence & rendering
@@ -45,8 +45,8 @@
     return saving;
   }
   /** Save + redraw. Call after every data change. */
-  function commit() { persist(); render(); }
-  async function reload() { const r = await ipc(window.api.getData()); if (r.data) { S.data = Core.normalize(r.data); applySettings(); render(); } }
+  function commit() { if (App.undo) App.undo.record(); persist(); render(); }
+  async function reload() { const r = await ipc(window.api.getData()); if (r.data) { S.data = Core.normalize(r.data); if (App.undo) App.undo.reset(); applySettings(); render(); } }
 
   /** Language / theme are remembered outside the data file so the lock screen can use them before anything is decrypted. */
   function applyUiPrefs() {
@@ -71,6 +71,9 @@
     $('#add-label').textContent = t('add');
     $('#add-hint').textContent = 'Ctrl+N';
     $('#fab').setAttribute('aria-label', t('tx.new'));
+    const hb = $('#help-btn'); if (hb) { hb.setAttribute('aria-label', t('hp.pageHelp')); hb.title = t('hp.pageHelp') + ' (F1)'; }
+    const sk = $('#skip-link'); if (sk) sk.textContent = t('a11y.skip');
+    const bb = $('#bell-btn'); if (bb && !bb.getAttribute('aria-label')) bb.setAttribute('aria-label', t('n.bell'));
     const lockBtn = $('#lock-btn'); lockBtn.hidden = false; lockBtn.textContent = '🔒 ' + t('set.lockNow') + ' (Ctrl+L)';
     const outBtn = $('#logout-btn'); outBtn.textContent = '↩ ' + t('a.logout');
     const eye = $('#eye-btn'); eye.textContent = (S.hide ? '🙈 ' : '👁 ') + t(S.hide ? 'priv.show' : 'priv.hide'); eye.setAttribute('aria-pressed', String(!!S.hide));
@@ -82,6 +85,7 @@
     main.innerHTML = Views[S.view]().s;
     main.scrollTop = top;
     renderChrome();
+    if (App.tour) App.tour.after(S.view);
   }
   function go(view) {
     S.view = view; $('#view').scrollTop = 0; render();                      // draw at once, then refresh the security status and redraw
@@ -108,6 +112,7 @@
   // ======================================================================
   // transaction form (the "2 second" add)
   // ======================================================================
+  App.openTxForm = (a, b) => openTxForm(a, b);
   function openTxForm(tx, preset) {
     const d = S.data;
     if (!d.accounts.length) { toast(t('err.noAccount'), 'danger'); return openAccountForm(); }
@@ -115,7 +120,7 @@
     const cur = tx || Object.assign({ type: 'expense', amount: '', date: Core.today(), accountId: defaultAccount(), toAccountId: '', categoryId: '', note: '', method: 'bank' }, preset || {});
     openModal({
       title: tx ? t('tx.edit') : t('tx.new'), submit: t('save'), cancel: t('cancel'),
-      body: html`<div class="seg full">${['expense', 'income', 'transfer'].map((k) => html`<label class="seg-${k}"><input type="radio" name="type" value="${k}" ${cur.type === k ? 'checked' : ''}><span>${t('tx.' + k)}</span></label>`)}</div>
+      body: html`${tx ? '' : html`<div class="quick-scan"><button type="button" class="link" data-act="inv-scan-close">🧾 ${t('inv.scan')}</button></div>`}${App.mods && App.mods.tplBar ? App.mods.tplBar(!!tx) : ''}<div class="seg full">${['expense', 'income', 'transfer'].map((k) => html`<label class="seg-${k}"><input type="radio" name="type" value="${k}" ${cur.type === k ? 'checked' : ''}><span>${t('tx.' + k)}</span></label>`)}</div>
         <div class="form-grid">
           ${fld(t('f.amount'), html`<input name="amount" type="number" step="0.01" min="0" inputmode="decimal" autofocus value="${cur.amount}" placeholder="0.00" class="big-input">`, 'wide')}
           ${fld(t('f.date'), html`<input name="date" type="date" value="${cur.date}">`)}
@@ -124,11 +129,13 @@
           ${fld(t('f.toAccount'), html`<select name="toAccountId">${acctOptions(cur.toAccountId || (d.accounts.find((a) => a.id !== cur.accountId) || {}).id)}</select>`, 'only-to')}
           ${fld(t('f.method'), html`<select name="method">${['cash', 'card', 'bank'].map((m) => html`<option value="${m}" ${cur.method === m ? 'selected' : ''}>${t('method.' + m)}</option>`)}</select>`, 'only-method')}
           ${fld(t('f.note'), html`<input name="note" maxlength="120" value="${cur.note || ''}" placeholder="${t('f.notePh')}">`, 'wide')}
+          ${App.mods && App.mods.txExtras ? App.mods.txExtras(cur, !!tx) : ''}
           ${tx ? '' : html`<label class="check wide only-rep"><input type="checkbox" name="repeat"> ${t('tx.repeat')}</label>`}
           ${App.secure.attField(cur.attachments || [])}
         </div>`,
       onOpen(form) {
         getAtts = App.secure.bindAttachments(form, cur.attachments || []);
+        if (App.mods && App.mods.txOpen) App.mods.txOpen(form, cur, !!tx);
         const sync = () => {
           const type = form.elements.type.value, sel = form.elements.categoryId;
           form.classList.toggle('is-transfer', type === 'transfer');
@@ -157,6 +164,7 @@
         S.lastAccount = rec.accountId;
         const ym = Core.ymOf(date), before = type === 'expense' ? Core.budgetStatus(d, ym).find((b) => b.categoryId === rec.categoryId) : null;
         const atts = getAtts().slice(0, 5);
+        let savedTx = tx;
         if (tx) { Object.assign(tx, rec); if (atts.length) tx.attachments = atts; else delete tx.attachments; }
         else {
           const nt = Object.assign({ id: Core.uid(), ts: Date.now() }, rec);
@@ -165,8 +173,10 @@
             const r = { id: Core.uid(), type, amount, categoryId: rec.categoryId, accountId: rec.accountId, note: rec.note, method: rec.method, day: Number(date.slice(8)), start: date, end: '', lastGenerated: ym };
             d.recurring.push(r); nt.recurringId = r.id;
           }
-          d.transactions.push(nt);
+          d.transactions.push(nt); savedTx = nt;
         }
+        if (App.mods && App.mods.txSubmit) App.mods.txSubmit(fd, savedTx);
+        if (App.mods && App.mods.txVoice) App.mods.txVoice(savedTx);
         toast(t('saved'), 'ok');
         // budget warnings at 80% / 100%
         const after = type === 'expense' ? Core.budgetStatus(d, ym).find((b) => b.categoryId === rec.categoryId) : null;
@@ -477,7 +487,7 @@
   /** Rows of the transactions inside the report period. */
   function periodTransactions(m) {
     const R = S.rep, from = m.mode === 'month' ? R.ym + '-01' : `${R.year}-01-01`, to = m.mode === 'month' ? R.ym + '-31' : `${R.year}-12-31`;
-    return Core.filterTransactions(S.data, { from, to, catName: Views.catName });
+    return Core.filterTransactions(Views.repData(), { from, to, catName: Views.catName });
   }
   function exportReportCsv() {
     const m = Views.reportModel(), st = m.st, rows = [];
@@ -570,6 +580,7 @@
   });
   document.addEventListener('change', (e) => {
     const el = e.target, d = S.data;
+    if (el.hasAttribute('data-rep-child')) { S.rep.child = el.value; render(); return; }
     if (el.dataset.filter) { S.filters[el.dataset.filter] = el.value; S.txLimit = 200; refreshTxList(); return; }
     if (el.dataset.budget) {              // inline budget edit
       const v = Number(el.value);
@@ -629,6 +640,7 @@
     try { r = await ipc(window.api.getData()); }
     catch (e) { if (e.code === 'LOCKED') return App.auth.enterLock(); await App.secure.loadFailed(e); return loadData(); }       // damaged file: the dialog offers the last good backup
     S.data = Core.normalize(r.data || Core.newData());                    // the wizard already wrote the (empty) data file
+    if (App.undo) App.undo.reset();
     if (r.migration === 'restored') setTimeout(() => toast(t('u.restored'), 'ok'), 800); else if (r.migration === 'migrated') setTimeout(() => toast(t('g.migrated'), 'ok'), 800); else if (r.migration === 'failed') setTimeout(() => toast(t('g.migFailed'), 'danger'), 800);
     applySettings();
     await App.secure.refresh();
@@ -637,6 +649,7 @@
     if (Core.generateRecurring(S.data, lastDay)) persist();
     render();
     if (App.notif) App.notif.afterLoad(S.loginInfo);
+    if (App.mods && App.mods.autoCheck) setTimeout(() => App.mods.autoCheck().catch(() => {}), 4000);
   }
   App.h = { fld, catOptions, acctOptions, fail, byId, getAmount, ipc, errText, render, commit, persist, go, loadData, reload, validDate, errToast: (e) => toast(e.message || String(e), 'danger') };
 

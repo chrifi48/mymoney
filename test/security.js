@@ -7,6 +7,7 @@
  */
 process.env.MYMONEY_TEST = '1';
 const { app, BrowserWindow, ipcMain, dialog, powerMonitor } = require('electron');
+process.env.MYMONEY_NOTOUR = process.env.MYMONEY_NOTOUR || '1';   // no first-visit guided tours while testing
 const path = require('path'), os = require('os'), fs = require('fs'), crypto = require('crypto');
 
 const ud = fs.mkdtempSync(path.join(os.tmpdir(), 'mymoney-sec-'));
@@ -59,6 +60,9 @@ app.whenReady().then(async () => {
     check(!fs.existsSync(F('mymoney-data.json')), 'nothing is written to disk before the wizard ends');
     check(err(await call('data:get')) === 'LOCKED' && err(await call('data:save', doc())) === 'LOCKED', 'data is unreachable before login');
     check(err(await call('tfa:begin', {})) === 'LOCKED' && err(await call('mail:test')) === 'LOCKED', 'account actions are unreachable before login');
+    for (const [ch, args] of [['leave:set', [{ mode: 'never' }]], ['leave:other', []]]) check(err(await call(ch, ...args)) === 'LOCKED', 'IPC ' + ch + ' (backup-when-leaving settings) is refused while logged out');
+    check(err(await call('leave:run', ['C:/Windows'])) === 'INVALID_INPUT' && err(await call('leave:run', [])) === 'INVALID_INPUT' && err(await call('leave:finish', 'x', 'go')) === 'INVALID_INPUT', 'leave:run / leave:finish refuse paths, empty lists and unknown actions even though they work while locked');
+    for (const [ch, args] of [['mic:arm', []], ['voice:save', ['AAAA']], ['att:exists', [['a'.repeat(32)]]], ['cloud:get', []], ['cloud:choose', []], ['cloud:set', ['C:/x', true]], ['cloud:now', []], ['ext:open', ['feedback', 'x', 'y']], ['import:open', []]]) check(err(await call(ch, ...args)) === 'LOCKED', 'IPC ' + ch + ' is refused while logged out');
     check((await call('pw:check', 'password123', 'Test', 't@x.com')).common === true, 'password meter flags a common password');
     for (const [pw, why] of [['short1', 'short'], ['password123', 'common'], ['Password1234', 'common'], ['qwertyuiop', 'common'], ['x'.repeat(129), 'long']]) {
       const r0 = await call('reg:create', { name: 'T', email: '', password: pw, hint: '', lang: 'en' });
@@ -285,8 +289,8 @@ app.whenReady().then(async () => {
     check((await call('att:get', r.att.id)).b64 === png.toString('base64'), 'attachment reads back identical');
     const fake = path.join(out, 'fake.png'); fs.writeFileSync(fake, '<html><script>alert(1)</script></html>'); nextOpen = fake;
     check(err(await call('att:add')) === 'INVALID_FILE', 'fake .png (HTML inside) is rejected by magic bytes');
-    const big = path.join(out, 'big.pdf'); fs.writeFileSync(big, Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(11 * 1024 * 1024)])); nextOpen = big;
-    check(err(await call('att:add')) === 'TOO_BIG', 'file over 10 MB is rejected');
+    const big = path.join(out, 'big.pdf'); fs.writeFileSync(big, Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(21 * 1024 * 1024)])); nextOpen = big;
+    check(err(await call('att:add')) === 'TOO_BIG', 'file over 20 MB is rejected');
     check(err(await call('att:get', '../../etc/passwd'.padEnd(32, 'x'))) !== 'OK', 'attachment id cannot traverse paths');
     const pdf = path.join(out, 'r.pdf'); fs.writeFileSync(pdf, '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF'); nextOpen = pdf;
     r = await call('att:add'); check(r.ok && r.att.mime === 'application/pdf', 'PDF accepted');
@@ -428,6 +432,7 @@ app.whenReady().then(async () => {
     const secTxt = read('mymoney-security.json'); check(!/ghp_|github_pat_|GH_TOKEN/.test(secTxt), 'no token in the settings file');
     await call('auth:lock'); await sleep(50);
     for (const ch of ['update:get', 'update:check', 'update:install']) { r = await call(ch); check(!r.ok, ch + ' is refused while locked'); }
+    for (const ch of ['auth:recent', 'auth:reconfirm', 'ui:protect', 'mini:open', 'mini:get', 'mini:set']) { r = await call(ch, ch === 'mini:set' ? { opacity: 50 } : ch === 'auth:reconfirm' ? 'x' : ch === 'ui:protect' ? true : undefined); check(!r.ok, ch + ' is refused while locked'); }
     await call('auth:unlock', PW2);
   } catch (e) { fail(e.stack || e); return; }
   console.log('SECURITY E2E OK');

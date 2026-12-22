@@ -281,13 +281,47 @@
 
   // ---------------------------------------------------------------- REGISTER / MIGRATE WIZARD
   const CURRENCIES = ['MAD', 'EUR', 'USD', 'GBP', 'CAD', 'CHF', 'AED', 'SAR', 'DZD', 'TND', 'EGP', 'TRY', 'XOF'];
+  /** "I already use MyMoney on another computer": pick a backup (cloud folder / USB), enter its password or recovery key, then sign in as usual. */
+  function newPcScreen() {
+    return new Promise((resolve) => {
+      let token = '', picked = false, found = [];
+      const draw = () => {
+        const el = show(html`<form class="auth-card" autocomplete="off"><div class="lock-ic">💾</div><h2>${t('np.title')}</h2><p class="muted">${t('np.intro')}</p>
+          ${!picked && found.length ? html`<h3>${t('np.found')}</h3><ul class="plain lv-list">${found.slice(0, 8).map((f) => html`<li class="mrow"><span class="grow"><b>${new Date(f.mtime).toLocaleString(window.I18n.lang, { dateStyle: 'medium', timeStyle: 'short' })}</b> <span class="muted small">· ${f.label} · ${Math.max(1, Math.round(f.size / 1024))} KB</span></span><button type="button" class="btn sm" data-npf="${f.i}">${t('rs.use')}</button></li>`)}</ul>` : ''}
+          <button type="button" class="btn ghost full" id="np-pick">${t('np.pick')}</button>${picked ? html`<p class="banner ok" role="status">✓ ${t('np.file')}</p>` : ''}
+          ${picked ? html`<label class="fld"><span>${t('np.secret')}</span><input id="np-sec" type="password" dir="ltr" maxlength="128" autocomplete="off" spellcheck="false"></label>` : ''}
+          <div class="lock-err" id="np-err" role="alert"></div>
+          ${picked ? html`<button class="btn primary full" type="submit" id="np-go">${t('np.go')}</button>` : ''}
+          <button type="button" class="link" id="np-back">${t('lock.back')}</button></form>`, draw);
+        $('#np-pick', el).addEventListener('click', async () => {
+          const r = await api().newpcPick();
+          if (r.ok) { token = r.token; picked = true; draw(); const i = $('#np-sec'); if (i) i.focus(); }
+          else if (!(r.error && r.error.code === 'CANCELED') && !r.canceled) $('#np-err', el).textContent = h().errText(r.error || {});
+        });
+        [...el.querySelectorAll('[data-npf]')].forEach((b) => b.addEventListener('click', async () => {
+          const r = await api().leaveStage(Number(b.dataset.npf));
+          if (r.ok) { token = r.token; picked = true; draw(); const i = $('#np-sec'); if (i) i.focus(); } else $('#np-err', el).textContent = h().errText(r.error || {});
+        }));
+        $('#np-back', el).addEventListener('click', () => resolve({ next: 'back' }));
+        $('form', el).addEventListener('submit', async (e) => {
+          e.preventDefault(); const v = ($('#np-sec', el) || {}).value; if (!picked || !v) return;
+          const b = $('#np-go', el); b.disabled = true;
+          const r = await api().newpcApply(token, v); b.disabled = false;
+          if (r.ok) return resolve({ next: 'login', msg: t('np.done') });
+          const er = r.error || {}; $('#np-err', el).textContent = er.waitMs > 0 ? t('lock.wait', { s: Math.ceil(er.waitMs / 1000) }) : er.code === 'BAD_SECRET' ? t('a.wrong') : er.code === 'NO_ACCOUNT' ? t('np.old') : h().errText(er);
+        });
+      };
+      draw();
+      api().leaveFind().then((r) => { if (r && r.ok && r.list.length && !picked) { found = r.list; draw(); } }).catch(() => { /* no list: the file picker still works */ });
+    });
+  }
   function wizard(st) {
     return new Promise((resolve) => {
       const migrate = st.state === 'migrate';
       const steps = migrate ? [1, 2, 3, 4, 6] : [1, 2, 3, 4, 5, 6];
       const W = { i: 0, lang: curLang(), theme: curTheme(), name: '', email: '', hint: '', pw: '', key: null, legacyOk: !!st.legacyOk, tfa: null, mail: null, currency: 'MAD', salary: '', day: 28, employer: '', bank: '', cash: '' };
       const go = (i) => { W.i = Math.max(0, Math.min(steps.length - 1, i)); draw(); };
-      const head = (title) => html`<div class="steps"><div class="progress" role="progressbar" aria-valuemin="1" aria-valuemax="${steps.length}" aria-valuenow="${W.i + 1}"><span data-w="${((W.i + 1) / steps.length) * 100}"></span></div><div class="muted small">${t('a.step', { n: W.i + 1, m: steps.length })}</div></div><h2>${title}</h2>`;
+      const head = (title) => html`<div class="steps"><div class="progress" role="progressbar" aria-label="${t('a11y.progress')}" aria-valuemin="1" aria-valuemax="${steps.length}" aria-valuenow="${W.i + 1}"><span data-w="${((W.i + 1) / steps.length) * 100}"></span></div><div class="muted small">${t('a.step', { n: W.i + 1, m: steps.length })}</div></div><h2>${title}</h2>`;
       const nav = (opts = {}) => html`<div class="wiz-nav">${W.i > 0 ? html`<button type="button" class="btn ghost" data-nav="back">← ${t('a.back')}</button>` : '<span></span>'}<span class="grow"></span>${opts.skip ? html`<button type="button" class="btn ghost" data-nav="skip">${t('a.skip')}</button>` : ''}<button type="submit" class="btn primary" data-nav="next">${opts.next || t('a.next')} →</button></div>`;
       const wrap = (inner, rd) => show(html`<form class="auth-card wide wizard" autocomplete="off" novalidate>${inner}</form>`, rd || draw);
       const kind = () => steps[W.i];
@@ -309,8 +343,9 @@
           <div class="fld"><span>${t('set.language')}</span><div class="seg">${LANGS.map(([k2, n]) => html`<button type="button" class="seg-btn ${W.lang === k2 ? 'on' : ''}" data-lang="${k2}">${n}</button>`)}</div></div>
           <div class="fld"><span>${t('set.theme')}</span><div class="seg">${['light', 'dark'].map((k2) => html`<button type="button" class="seg-btn ${W.theme === k2 ? 'on' : ''}" data-theme="${k2}">${t('set.' + k2)}</button>`)}</div></div>
           ${needOld ? html`<div class="banner warn">${st.legacy === 'enc' ? t('a.oldPw') : t('a.oldPin')}</div>${eyeRow('o-pw', st.legacy === 'enc' ? t('a.password') : 'PIN')}` : ''}
-          <div class="lock-err" id="w-err" role="alert"></div>${nav()}`);
+          <div class="lock-err" id="w-err" role="alert"></div>${nav()}${migrate ? '' : html`<p class="center"><button type="button" class="link" id="np-link">${t('np.link')}</button></p>`}`);
         bindEyes(el);
+        const npl = $('#np-link', el); if (npl) npl.addEventListener('click', async () => { const x = await newPcScreen(); if (x.next === 'back') draw(); else resolve(x); });
         el.querySelectorAll('[data-lang]').forEach((b) => b.addEventListener('click', () => { W.lang = b.dataset.lang; setPrefs(W.lang, null); draw(); }));
         el.querySelectorAll('[data-theme]').forEach((b) => b.addEventListener('click', () => { W.theme = b.dataset.theme; setPrefs(null, W.theme); draw(); }));
         bindNav(el, async () => {
@@ -497,7 +532,7 @@
     st.locked = true; st.data = null; st.sec = null;
     document.body.classList.add('locked');
     UI.closeAllModals(); $('#modal-root').replaceChildren(); $('#view').replaceChildren(); $('#toasts').replaceChildren();
-    App.secure.revokeBlobs();
+    App.secure.revokeBlobs(); if (App.inv && App.inv.reset) App.inv.reset(); if (App.mods && App.mods.reset) App.mods.reset(); if (App.help && App.help.reset) App.help.reset(); if (App.tour && App.tour.stop) App.tour.stop(false); if (App.undo) App.undo.clear();
     const info = await run(); st.loginInfo = info;
     await h().loadData();
     App.secure.showLoginNotices(info);

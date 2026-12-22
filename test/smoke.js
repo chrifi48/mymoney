@@ -3,6 +3,7 @@
  * Walks every page, adds a transaction through the UI, switches language/theme, and fails on any console error.
  */
 const { app, BrowserWindow, dialog } = require('electron');
+process.env.MYMONEY_NOTOUR = process.env.MYMONEY_NOTOUR || '1';   // no first-visit guided tours while testing
 const path = require('path'), os = require('os'), fs = require('fs');
 
 const shotDir = process.argv[2] && !process.argv[2].startsWith('-') ? process.argv[2] : null;
@@ -26,7 +27,7 @@ app.whenReady().then(async () => {
   await new Promise((r) => win.webContents.once('did-finish-load', r));
   await sleep(800);
   const run = (code) => win.webContents.executeJavaScript(`(async()=>{${code}})()`);
-  const shot = async (name) => { if (!shotDir) return; fs.mkdirSync(shotDir, { recursive: true }); fs.writeFileSync(path.join(shotDir, name + '.png'), (await win.webContents.capturePage()).toPNG()); };
+  const shot = async (name) => { if (!shotDir) return; if (process.env.MYMONEY_FX) await new Promise((r) => setTimeout(r, 1700)); fs.mkdirSync(shotDir, { recursive: true }); fs.writeFileSync(path.join(shotDir, name + '.png'), (await win.webContents.capturePage()).toPNG()); };
   const check = (cond, msg) => { if (!cond) fail(msg); else console.log('  ok -', msg); };
 
   try {
@@ -35,9 +36,9 @@ app.whenReady().then(async () => {
     check(await W(`await w(300); return document.body.classList.contains('locked') && !!document.querySelector('.wizard') && App.S.data===null && document.querySelector('#view').children.length===0`), 'first run shows the register wizard, nothing of the app behind it');
     await shot('00-wizard-1');
     check(await W(`sub(); await w(300); return !!document.querySelector('#a-name') && document.querySelector('#a-email').value===''`), 'step 1 -> 2: email field is empty (no built-in address)');
-    check(await W(`set('#a-name','Smoke User'); set('#a-pw','password123'); set('#a-pw2','password123'); await w(500); const weak=document.querySelector('.meter-msg').textContent.length>0; sub(); await w(600); return weak && !!document.querySelector('#a-name') && document.querySelector('#w-err').textContent.length>0`), 'weak/common password is blocked in the wizard');
+    check(await W(`set('#a-name','Smoke User'); set('#a-pw','password123'); set('#a-pw2','password123'); for (let i=0;i<40 && !document.querySelector('.meter-msg').textContent.length;i++) await w(150); const weak=document.querySelector('.meter-msg').textContent.length>0; sub(); for (let i=0;i<40 && !document.querySelector('#w-err').textContent.length;i++) await w(150);  return weak && !!document.querySelector('#a-name') && document.querySelector('#w-err').textContent.length>0`), 'weak/common password is blocked in the wizard');
     await shot('00-wizard-2');
-    check(await W(`const pw='smoke test passphrase 2026'; set('#a-pw',pw); set('#a-pw2',pw); await w(500); sub(); await w(1500); return !!document.querySelector('.rk-box') && !!document.querySelector('#k7')`), 'strong password accepted: recovery key screen');
+    check(await W(`const pw='smoke test passphrase 2026'; set('#a-pw',pw); set('#a-pw2',pw); await w(500); sub(); for (let i=0;i<60 && !document.querySelector('.rk-box');i++) await w(250); return !!document.querySelector('.rk-box') && !!document.querySelector('#k7')`), 'strong password accepted: recovery key screen');
     await shot('00-wizard-3');
     check(await W(`set('#k7','AAAA'); set('#k8','BBBB'); sub(); await w(400); return !!document.querySelector('#k7') && document.querySelector('#w-err').textContent.length>0`), 'wrong recovery-key confirmation is refused');
     check(await W(`const g=document.querySelector('.rk-box').textContent.trim().split('-'); set('#k7',g[6]); set('#k8',g[7]); sub(); await w(500); return !!document.querySelector('#tf-start')`), 'right confirmation: 2FA step');
@@ -156,12 +157,15 @@ app.whenReady().then(async () => {
     const csvIn = path.join(outDir, 'bank.csv');
     fs.writeFileSync(csvIn, 'Date;Libell\u00e9;Montant\n05/12/2026;Caf\u00e9 Atlas;-32,50\n06/12/2026;Virement client;1500\nnot a date;x;y\n');
     nextOpen = csvIn;
-    check(await run(`const n=App.S.data.transactions.length; document.querySelector('[data-act=import-csv]').click(); ${wait(500)}
-      const f=document.querySelector('.modal form'); if(!f) return false; f.requestSubmit(); ${wait(300)}
-      return App.S.data.transactions.length===n+2 && App.S.data.transactions.some(t=>t.note==='Caf\u00e9 Atlas'&&t.amount===32.5&&t.type==='expense');`), 'CSV import');
+    check(await run(`const n=App.S.data.transactions.length; document.querySelector('[data-act=im-open]').click(); ${wait(400)}
+      document.querySelector('[data-im=file]').click(); ${wait(700)}
+      for (let i=0;i<3;i++){ const nx=document.querySelector('[data-im=next]'); if(!nx||nx.disabled) return 'stuck'+i; nx.click(); ${wait(250)} }
+      const go=document.querySelector('[data-im=go]'); if(!go) return false; go.click(); ${wait(500)}
+      return App.S.data.transactions.length===n+2 && App.S.data.transactions.some(t=>t.note==='Caf\u00e9 Atlas'&&t.amount===32.5&&t.type==='expense');`), 'CSV import (wizard)');
     // restore from the backup written above (must drop the imported rows)
     nextOpen = path.join(outDir, bak);
-    check(await run(`document.querySelector('[data-view=settings]').click(); document.querySelector('[data-act=restore]').click(); ${wait(700)}
+    check(await run(`document.querySelector('[data-view=settings]').click(); document.querySelector('[data-act=restore]').click(); ${wait(900)}
+      document.querySelector('[data-lvfound=file]').click(); ${wait(700)}
       const sf=document.querySelector('.modal input[type=password]'); sf.value='smoke test passphrase 2026'; sf.dispatchEvent(new Event('input',{bubbles:true})); document.querySelector('.modal form').requestSubmit(); ${wait(2500)}
       document.querySelector('.modal form').requestSubmit(); ${wait(1500)}
       return !App.S.data.transactions.some(t=>t.note==='Caf\u00e9 Atlas') && App.S.data.transactions.length>100;`), 'restore from backup');
@@ -199,9 +203,9 @@ app.whenReady().then(async () => {
       return r.ok && document.body.classList.contains('locked') && App.S.data===null && document.querySelector('#view').children.length===0 && !document.querySelector('#lock').hidden && !!document.querySelector('#l-pw');`), 'locking wipes data + view from the page and shows the login screen');
     await shot('05-login');
     check(await run(`const t=document.querySelector('#lock').textContent; return t.includes('Smoke User');`), 'login screen says "Welcome back, <name>"');
-    check(await run(`const i=document.querySelector('#l-pw'); i.value='wrong password here'; document.querySelector('#lock form').requestSubmit(); await new Promise(r=>setTimeout(r,900));
+    check(await run(`const i=document.querySelector('#l-pw'); i.value='wrong password here'; document.querySelector('#lock form').requestSubmit(); await new Promise(r=>setTimeout(r,2500));
       return document.querySelector('#l-err').textContent.length>0 && App.S.data===null;`), 'wrong password keeps the app locked');
-    check(await run(`const i=document.querySelector('#l-pw'); i.value='smoke test passphrase 2026'; document.querySelector('#lock form').requestSubmit(); await new Promise(r=>setTimeout(r,2500));
+    check(await run(`const i=document.querySelector('#l-pw'); i.value='smoke test passphrase 2026'; document.querySelector('#lock form').requestSubmit(); await new Promise(r=>setTimeout(r,5000));
       return !document.body.classList.contains('locked') && App.S.data && App.S.data.transactions.length>100 && document.querySelector('#lock').hidden;`), 'correct password unlocks and reloads the data');
     check(await run(`document.querySelector('[data-view=settings]').click(); await new Promise(r=>setTimeout(r,500)); const c=document.querySelector('.seccard'); return !!c && c.textContent.length>200 && !!c.querySelector('.score, .checks');`), 'Security page renders (score + checklist)');
     await run(`document.querySelector('.seccard').scrollIntoView(); await new Promise(r=>setTimeout(r,200));`); await shot('05-security-card');

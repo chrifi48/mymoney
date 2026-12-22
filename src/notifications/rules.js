@@ -185,6 +185,22 @@ function habits(ctx) {
 }
 
 // ---------- data ----------
+function cloud(ctx) {
+  const e = ctx.ext || {}, days = ctx.cfg('cloud_old').days || 7; if (!e.cloudOn) return [];
+  if (e.cloudOk === false) return [ev('cloud_old', 'co:ok:' + ctx.today.slice(0, 7), 0, { days: e.cloudAgeDays == null ? days : e.cloudAgeDays }, { link: { view: 'settings' } })];
+  if (e.cloudAgeDays != null && e.cloudAgeDays > days) return [ev('cloud_old', 'co:' + Math.floor(e.cloudAgeDays / days), 0, { days: e.cloudAgeDays }, { link: { view: 'settings' } })];
+  return [];
+}
+function more(ctx) {
+  const { d, today } = ctx, m = d.mods || {}, out = [], at = (day, type) => atTime(day, ctx.cfg(type).time);
+  const ck = m.check; if (ck && ck.found > 0 && ck.last && ck.last.slice(0, 7) === today.slice(0, 7)) out.push(ev('check_found', 'ck:' + ck.last, at(today, 'check_found'), { n: ck.found }, { link: { view: 'settings' } }));
+  const M = require('../modules/more.js');
+  ((m.children && m.children.list) || []).forEach((c) => {
+    if (c.back) { const dt = M.nextRentree(today), n = ctx.cfg('child_back').days || 14, left = Core.daysBetween(today, dt); if (left >= 0 && left <= n) out.push(ev('child_back', 'kb:' + c.id + ':' + dt, at(today, 'child_back'), { name: c.name, date: dt }, { link: { view: 'children' } })); }
+    if (c.bday && c.birth) { const dt = M.nextBirthday(c.birth, today), n = ctx.cfg('child_bday').days || 3, left = Core.daysBetween(today, dt); if (left >= 0 && left <= n) out.push(ev('child_bday', 'kd:' + c.id + ':' + dt, at(today, 'child_bday'), { name: c.name, date: dt }, { link: { view: 'children' } })); }
+  });
+  return out;
+}
 function backups(ctx) {
   const e = ctx.ext || {}, days = ctx.cfg('backup_old').days || 7;
   if (e.backupAgeDays != null && e.backupAgeDays > days) return [ev('backup_old', `bo:${Math.floor(e.backupAgeDays / days)}:${e.backupLast || 0}`, 0, { days: e.backupAgeDays }, { link: { view: 'settings' } })];
@@ -192,7 +208,88 @@ function backups(ctx) {
   return [];
 }
 
+// ---------- factures: warranties ending, bills much higher than usual ----------
+function docs(ctx) {
+  const { d, today } = ctx, out = [], iv = (d.invoices && d.invoices.items) || [], wc = ctx.cfg('warranty_end');
+  iv.forEach((it) => {
+    const name = it.merchant || '', link = { view: 'invoices' };
+    if (it.warranty && it.warranty.end) {
+      const days = Core.daysBetween(today, it.warranty.end);
+      if (days >= 0 && days <= (wc.days || 30)) out.push(ev('warranty_end', `war:${it.id}:${it.warranty.end}`, atTime(Core.addDays(it.warranty.end, -(wc.days || 30)), wc.time), { name, date: it.warranty.end, days }, { link }));
+    }
+    if (it.alert && it.type === 'bill' && it.addedAt && ctx.now - it.addedAt < 3 * 86400000) out.push(ev('bill_high', `bhi:${it.id}`, it.addedAt, { name, pct: it.alert.pct, amt: it.alert.avg }, { link }));
+  });
+  return out;
+}
+
+/** Life modules (health, car, documents, Ramadan, projects, loans, investments, challenges, review, year, prices).
+ *  Privacy: document numbers and claim amounts are never put into the parameters. */
+function life(ctx) {
+  const { d, today } = ctx, m = d.mods; if (!m) return [];
+  const L = require('../modules/logic.js'), out = [], ym = today.slice(0, 7), dd = (a, b) => Core.daysBetween(a, b);
+  const at = (day, type) => atTime(day, ctx.cfg(type).time);
+  // health
+  const hc = (m.health && m.health.cfg) || {};
+  L.healthDue((m.health && m.health.claims) || [], today, hc).forEach((x) => {
+    const c = m.health.claims.find((y) => y.id === x.id), link = { view: 'health' };
+    out.push(ev(x.kind === 'send' ? 'health_send' : 'health_wait', `hl:${x.kind}:${x.id}:${Math.floor(x.age / 30)}`, at(today, x.kind === 'send' ? 'health_send' : 'health_wait'), { name: c.desc || c.org, days: x.age }, { link }));
+  });
+  // car
+  const car = m.car || { vehicles: [], rem: [], fuel: [] };
+  (car.rem || []).forEach((r) => {
+    const odo = Math.max(0, ...(car.fuel || []).filter((f) => f.vid === r.vid).map((f) => f.odo), ...(car.maint || []).filter((f) => f.vid === r.vid).map((f) => f.km));
+    const v = L.carDue(r, today, odo || null); if (!v.due) return;
+    const when = v.by === 'km' ? (v.left <= 0 ? 'now' : v.left + ' km') : (v.left < 0 ? Math.abs(v.left) + ' d ago' : v.left + ' d');
+    out.push(ev('car_due', `car:${r.id}:${r.date || r.lastDate || r.lastKm}:${v.by}:${v.left <= 0 ? 0 : Math.ceil(v.left / 7)}`, at(today, 'car_due'), { name: r.kind, when }, { link: { view: 'car' } }));
+  });
+  // documents: only name/type + date, never the number
+  (m.docs || []).forEach((x) => {
+    if (!x.expiry) return;
+    const left = dd(today, x.expiry), leads = (x.lead && x.lead.length ? x.lead : [90, 30, 7]).slice().sort((a, b) => a - b), hit = leads.find((n) => left <= n);
+    if (hit != null && left >= -30) out.push(ev('doc_exp', `doc:${x.id}:${x.expiry}:${hit}`, at(today, 'doc_exp'), { name: x.name || x.type, date: x.expiry, days: left }, { link: { view: 'docs' } }));
+  });
+  // Ramadan
+  const ra = L.ramadanNext(today), rs = (m.ramadan && m.ramadan.start) || ra.start, rl = dd(today, rs);
+  if (rl >= 0 && rl <= 30) out.push(ev('ramadan_soon', `ram:${rs}`, at(today, 'ramadan_soon'), { date: rs }, { link: { view: 'ramadan' } }));
+  // projects
+  (m.projects || []).forEach((p) => { if (p.done) return; (p.lines || []).forEach((l) => {
+    if (!l.deadline || l.paid) return; const n = ctx.cfg('proj_due').days || 3, left = dd(today, l.deadline);
+    if (left >= 0 && left <= n) out.push(ev('proj_due', `pj:${p.id}:${l.id}:${l.deadline}`, atTime(Core.addDays(l.deadline, -n), ctx.cfg('proj_due').time), { name: p.name, line: l.name, date: l.deadline }, { link: { view: 'projects' } }));
+  }); });
+  // loans: monthly date of the start day
+  (m.loans || []).forEach((l) => {
+    if (!l.start) return; const n = ctx.cfg('loan_pay').days || 3; let nxt = l.start, i = 0;
+    while (nxt < today && i < 1300) { i++; nxt = L.addMonthsDate(l.start, i); }
+    const left = dd(today, nxt); if (i <= l.months && left >= 0 && left <= n) out.push(ev('loan_pay', `ln:${l.id}:${nxt}`, atTime(Core.addDays(nxt, -n), ctx.cfg('loan_pay').time), { name: l.lender, date: nxt }, { link: { view: 'loans' } }));
+  });
+  // investments: stale price
+  ((m.invest && m.invest.holdings) || []).forEach((h) => {
+    if (h.type === 'property' && !h.include) return;
+    if (L.priceStale(h, today, 30)) { const s = L.holdingStats(h); out.push(ev('inv_stale', `ist:${h.id}:${Math.floor(dd(s.priceDate, today) / 30)}`, at(today, 'inv_stale'), { name: h.name, days: dd(s.priceDate, today) }, { link: { view: 'invest' } })); }
+  });
+  // challenges (week 1..52 style)
+  (m.chal || []).forEach((c) => {
+    if (c.done || !c.start || c.start > today || (c.kind !== 'weeks52' && c.kind !== 'custom')) return;
+    const w = Math.floor(dd(c.start, today) / 7) + 1;
+    if (w <= 52 && !(c.weeksDone || []).includes(w) && L.days(c.start, today) % 7 === 0) out.push(ev('chal_week', `ch:${c.id}:${w}`, at(today, 'chal_week'), { name: c.name, week: w }, { link: { view: 'chal' } }));
+  });
+  // monthly review on the 1st, year in review on 1 January
+  if (today.slice(8) === '01' || (m.review || []).length) {
+    const pm = L.addYm ? L.addYm(ym, -1) : ym;
+    if (today.slice(8) === '01' && !(m.review || []).some((r) => r.ym === pm && r.done)) out.push(ev('review_due', `rv:${pm}`, at(today, 'review_due'), { month: pm }, { link: { view: 'review' } }));
+  }
+  if (today.slice(5) === '01-01') out.push(ev('year_ready', `yr:${Number(today.slice(0, 4)) - 1}`, at(today, 'year_ready'), { year: Number(today.slice(0, 4)) - 1 }, { link: { view: 'year' } }));
+  // prices that rose (watched products only, newest observation vs the 3-month-old one)
+  const pr = m.prices;
+  if (pr && pr.notify !== false) (pr.products || []).filter((p) => p.watch).forEach((p) => {
+    const st = L.priceStats(pr.obs.filter((o) => o.pid === p.id), today);
+    if (st && st.ch3 != null && st.ch3 >= (pr.pct || 10) && dd(st.lastDate, today) <= 7) out.push(ev('price_up', `pu:${p.id}:${st.lastDate}`, at(today, 'price_up'), { name: p.name, pct: st.ch3 }, { link: { view: 'prices' } }));
+  });
+  return out;
+}
+
 const RULES = [
+  { id: 'docs', dateBased: false, run: docs }, { id: 'life', dateBased: true, run: life }, { id: 'cloud', dateBased: false, run: cloud }, { id: 'more', dateBased: true, run: more },
   { id: 'bills', dateBased: true, run: bills }, { id: 'salary', dateBased: true, run: salary }, { id: 'budgets', run: budgets },
   { id: 'balances', run: balances }, { id: 'unusual', run: unusual }, { id: 'goals', dateBased: true, run: goals }, { id: 'debts', dateBased: true, run: debts },
   { id: 'gold', dateBased: true, run: gold }, { id: 'habits', run: habits }, { id: 'backups', run: backups },

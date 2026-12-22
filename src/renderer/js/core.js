@@ -85,6 +85,8 @@
       categories: defaultCategories(),
       transactions: [], recurring: [], budgets: {}, goals: [], debts: [], notified: {},
       gold: { v: 1, items: [], prices: [], moves: [] },
+      invoices: { v: 1, items: [], learn: {}, billers: [] },
+      mods: (typeof ModsLogic !== 'undefined') ? ModsLogic.emptyMods() : { v: 1 },
     };
   }
 
@@ -100,6 +102,9 @@
     if (!out.notified || typeof out.notified !== 'object') out.notified = {};
     if (!out.gold || typeof out.gold !== 'object') out.gold = { v: 0, items: [], prices: [], moves: [] };
     ['items', 'prices', 'moves'].forEach((k) => { if (!Array.isArray(out.gold[k])) out.gold[k] = []; });
+    if (!out.invoices || typeof out.invoices !== 'object') out.invoices = { v: 1, items: [], learn: {}, billers: [] };      // older files have no factures yet
+    ['items', 'billers'].forEach((k) => { if (!Array.isArray(out.invoices[k])) out.invoices[k] = []; }); if (!out.invoices.learn || typeof out.invoices.learn !== 'object' || Array.isArray(out.invoices.learn)) out.invoices.learn = {}; out.invoices.v = 1;
+    out.mods = (typeof ModsLogic !== 'undefined') ? ModsLogic.fillMods(out.mods) : (out.mods || { v: 1 });          // older files have no life modules yet
     out.transactions.forEach((t, i) => { if (!t.ts) t.ts = i; });
     return out;
   }
@@ -187,7 +192,8 @@
   }
   /** Savings, gold and other assets are not money you spend day to day. */
   const isInvestment = (a) => a.type === 'savings' || a.type === 'asset' || a.type === 'gold';
-  const netWorth = (data, asOf) => round2(data.accounts.reduce((s, a) => s + accountBalance(data, a.id, asOf), 0));
+  let nwHook = null;                                   // investments (included holdings) are added by the life modules
+  const netWorth = (data, asOf) => round2(data.accounts.reduce((s, a) => s + accountBalance(data, a.id, asOf), 0) + (nwHook ? nwHook(data, asOf || today()) : 0));
   const spendableBalance = (data, asOf) => round2(data.accounts.filter((a) => !isInvestment(a)).reduce((s, a) => s + accountBalance(data, a.id, asOf), 0));
 
   // ---------- statistics ----------
@@ -436,6 +442,7 @@
       { id: uid(), direction: 'owed', person: 'Samira', amount: 350, paid: 0, due: addDays(todayStr, -4), note: 'Dinner' },
     ];
     sampleGold(d, todayStr);
+    if (typeof ModsLogic !== 'undefined' && ModsLogic.sampleMods) ModsLogic.sampleMods(d, todayStr);
     return d;
   }
 
@@ -602,7 +609,7 @@
   return {
     pad, round2, uid, isEmoji, fmtDate, today, parseDate, ymOf, addMonths, dateInMonth, addDays, daysBetween, daysInMonth, monthDiff,
     EXPENSE_DEFAULTS, INCOME_DEFAULTS, ACCOUNT_TYPES, defaultCategories, newData, normalize, sampleData,
-    nextOccurrence, generateRecurring, openOccurrences, payRecurring, accountBalance, plainBalance, netWorth, spendableBalance, isInvestment,
+    nextOccurrence, generateRecurring, openOccurrences, payRecurring, accountBalance, plainBalance, netWorth, setNwHook: (f) => { nwHook = f; }, spendableBalance, isInvestment,
     KARATS, PURITY, GOLD_KINDS, GOLD_MAX_GRAMS, STALE_DAYS, ZAKAT_RATE, round3, goldOf, purityOf, goldFx, priceAt, perGram, gramsAt, itemValue, itemCost, goldAccountValue, goldTotals, goldPriceAge, goldPriceStale,
     setGoldPrice, goldAccount, addGold, sellGold, adjustGold, deleteGold, goldZakat, goldReport, migrateGold, legacyGoldAccounts,
     monthStats, lastMonths, yearStats, getSalary, getPayday, nextPayday, upcoming, safeToSpend,

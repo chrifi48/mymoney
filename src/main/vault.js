@@ -122,8 +122,15 @@ function sniffType(b) {
   if (b.length > 12 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
   if (b.length > 12 && b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP') return 'image/webp';
   if (b.length > 8 && b.subarray(0, 5).toString('latin1') === '%PDF-') return 'application/pdf';
+  if (isWebm(b)) return 'audio/webm';                                                       // voice notes (MediaRecorder: WebM / Opus)
   return null;
 }
+
+/** WebM / Matroska container (EBML header). */
+function isWebm(b) { return b.length > 64 && b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3; }
+
+/** HEIC / HEIF photo (iPhone): not accepted as an attachment, but recognised so the app can convert it or explain. */
+function isHeic(b) { return b.length > 16 && b.subarray(4, 8).toString('latin1') === 'ftyp' && /^(heic|heix|hevc|hevx|mif1|msf1|heim|heis)$/.test(b.subarray(8, 12).toString('latin1')); }
 
 // ---------- safe files ----------
 /**
@@ -164,5 +171,5 @@ const isInside = (dir, child) => { const r = path.relative(path.resolve(dir), pa
 module.exports = {
   KDF, AAD_DATA, AAD_BACKUP, VaultError, checkKdf, scryptAsync, gcmEncrypt, gcmDecrypt, newDek, wrapDek, unwrapDek,
   generateRecoveryKey, normalizeRecoveryKey, parseFile, buildEnvelope, encryptDoc, decryptDoc, encryptBuffer, decryptBuffer,
-  isEncryptedBuffer, sniffType, atomicWrite, secureDelete, readLimited, sha256, isInside, pack, unpack,
+  isEncryptedBuffer, sniffType, isWebm, isHeic, atomicWrite, secureDelete, readLimited, sha256, isInside, pack, unpack,
 };

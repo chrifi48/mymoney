@@ -281,9 +281,9 @@
       });
     });
   }
-  async function restore() {
+  async function restore(pre) {
     try {
-      const r = await h().ipc(api().pickBackup());
+      const r = pre && pre.token ? pre : await h().ipc(api().pickBackup());
       if (r.canceled) return;
       const info = r.encrypted ? await askBackupSecret(r.token) : r;
       if (!info) return;
@@ -358,8 +358,8 @@
     'view-activity': viewActivity,
     'banner-close': (el) => { const b = el.closest('.banner'); if (b) b.remove(); },
     'remind-never': async (el) => { try { await h().ipc(api().remind('never')); } catch (_) { /* ignore */ } const b = el.closest('.banner'); if (b) b.remove(); },
-    backup, restore,
+    backup, restore: (el) => (App.leave ? App.leave.restoreFlow() : restore()), restoreFile: () => restore(),
   });
 
-  App.secure = { refresh, loadFailed, card, confirmExport, attField, bindAttachments, viewAttachment, showLoginNotices, revokeBlobs };
+  App.secure = { restoreWith: (st) => restore(st), refresh, loadFailed, card, confirmExport, attField, bindAttachments, viewAttachment, showLoginNotices, revokeBlobs };
 })(window);

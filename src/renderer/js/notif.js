@@ -103,7 +103,7 @@
   const itemById = (id) => st.items.find((i) => i.id === id);
   function go(view) {
     if (view === 'whatsnew') return whatsNew(st.info && st.info.version);
-    if (view && ['dashboard', 'transactions', 'accounts', 'gold', 'budget', 'goals', 'debts', 'reports', 'settings'].includes(view)) App.h.go(view);
+    if (view && ['dashboard', 'transactions', 'invoices', 'home', 'help', 'children', 'retire', 'afford', 'health', 'car', 'docs', 'ramadan', 'split', 'projects', 'loans', 'invest', 'chal', 'review', 'prices', 'year', 'salary', 'ach', 'accounts', 'gold', 'budget', 'goals', 'debts', 'reports', 'settings'].includes(view)) App.h.go(view);
   }
   async function markRead(id) { try { await call(api().notifRead(id)); } catch (_) { /* ignore */ } }
   const A = {

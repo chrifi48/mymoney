@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>MyMoney</title>
+  <link rel="stylesheet" href="css/mini.css">
+</head>
+<body>
+  <div id="bar" class="bar"><span class="brand">MyMoney</span><span class="btns"><button id="b-min" type="button" aria-label="Minimize">–</button><button id="b-close" type="button" aria-label="Close">×</button></span></div>
+  <main id="locked" class="locked" hidden><div class="lock" aria-hidden="true">🔒</div><p id="l-msg"></p><button id="l-btn" type="button" class="primary"></button></main>
+  <main id="live" hidden>
+    <div class="k" id="k-safe"></div><div class="v" id="v-safe">—</div>
+    <form id="qf" autocomplete="off"><input id="q" maxlength="100"><button type="submit" class="primary" id="q-add"></button></form>
+    <div class="next"><span class="k" id="k-next"></span> <span id="v-next"></span></div>
+  </main>
+  <script src="js/mini.js"></script>
+</body>
+</html>

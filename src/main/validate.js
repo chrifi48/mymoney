@@ -68,7 +68,7 @@ const ACCT_TYPES = ['cash', 'bank', 'savings', 'wallet', 'gold', 'asset'], KARAT
 function atts(v, p) {
   return arr(v, p, 5).map((a, k) => {
     const q = `${p}[${k}]`; obj(a, q);
-    return { id: str(a.id, q + '.id', { min: 32, max: 32, pattern: /^[a-f0-9]{32}$/ }), mime: enumv(a.mime, q + '.mime', ATT_MIME), size: int(a.size, q + '.size', 1, 10 * 1024 * 1024), label: str(a.label || '', q + '.label', { max: 60 }) };
+    return { id: str(a.id, q + '.id', { min: 32, max: 32, pattern: /^[a-f0-9]{32}$/ }), mime: enumv(a.mime, q + '.mime', ATT_MIME), size: int(a.size, q + '.size', 1, 20 * 1024 * 1024), label: str(a.label || '', q + '.label', { max: 60 }) };
   });
 }
 /** Finite number with at most `dec` decimals inside [min, max]. */
@@ -80,8 +80,12 @@ function decimal(v, p, dec, { min = -MAX_MONEY, max = MAX_MONEY } = {}) {
 }
 /** Every attachment id used anywhere in a document (transactions and gold items). */
 function attachmentIds(doc) {
-  const out = []; doc.transactions.forEach((t) => (t.attachments || []).forEach((a) => out.push(a)));
+  const out = []; doc.transactions.forEach((t) => { (t.attachments || []).forEach((a) => out.push(a)); if (t.voice) out.push({ id: t.voice }); });
   ((doc.gold && doc.gold.items) || []).forEach((i) => (i.attachments || []).forEach((a) => out.push(a)));
+  ((doc.invoices && doc.invoices.items) || []).forEach((i) => { if (i.att) out.push(i.att); });
+  const M = doc.mods || {};
+  ((M.health && M.health.claims) || []).forEach((c) => (c.atts || []).forEach((a) => out.push(a)));
+  (M.docs || []).forEach((c) => (c.atts || []).forEach((a) => out.push(a)));
   return out;
 }
 
@@ -152,6 +156,12 @@ function sanitize(doc) {
     if (t.gold != null) tx.gold = id(t.gold, p + '.gold');                  // links a transfer to a gold movement
     if (t.recurringId != null) { tx.recurringId = id(t.recurringId, p + '.recurringId'); if (!recIds.has(tx.recurringId)) tx.recurringId = undefined; }   // a deleted recurring item is fine
     if (t.attachments != null) tx.attachments = atts(t.attachments, p + '.attachments');
+    if (t.ref) tx.ref = str(t.ref, p + '.ref', { max: 60, pattern: /^[a-z]+:[A-Za-z0-9_-]{1,40}$/ });       // what created it: claim:, fuel:, maint:, split:, loan:, chal:
+    if (t.proj) tx.proj = str(t.proj, p + '.proj', { max: 90, pattern: /^[A-Za-z0-9_-]{1,40}(:[A-Za-z0-9_-]{1,40})?$/ });   // project (and line)
+    if (t.tag) tx.tag = enumv(t.tag, p + '.tag', ['car', 'health']);
+    if (t.voice != null) tx.voice = id(t.voice, p + '.voice');             // voice note (encrypted attachment)
+    if (t.child != null) tx.child = id(t.child, p + '.child');             // linked child (Children page)
+    if (t.adjust === true) tx.adjust = true;                                // cash-count adjustment
     return tx;
   });
 
@@ -205,9 +215,37 @@ function sanitize(doc) {
       accountId: m.accountId == null ? null : id(m.accountId, p + '.accountId'), txId: m.txId == null ? null : id(m.txId, p + '.txId') };
   });
 
+  // factures (scanned receipts, bills, warranties): the original file is an encrypted attachment, the OCR text is kept here for search
+  const IV = doc.invoices == null ? { v: 0, items: [], learn: {}, billers: [] } : obj(doc.invoices, 'invoices');
+  out.invoices = { v: int(IV.v == null ? 0 : IV.v, 'invoices.v', 0, 1), items: [], learn: {}, billers: [] };
+  const invSeen = new Set(), IT = ['receipt', 'bill', 'invoice', 'other'];
+  out.invoices.items = arr(IV.items || [], 'invoices.items', 20000).map((v, i) => {
+    const p = `invoices.items[${i}]`; obj(v, p);
+    const iid = id(v.id, p + '.id'); if (invSeen.has(iid)) fail(p + '.id', 'duplicate id'); invSeen.add(iid);
+    const it = { id: iid, type: enumv(v.type, p + '.type', IT), merchant: str(v.merchant || '', p + '.merchant', { max: 60 }), date: optDate(v.date, p + '.date'),
+      total: v.total == null ? null : money(v.total, p + '.total', { nonNegative: true }), vatRate: v.vatRate == null ? null : int(v.vatRate, p + '.vatRate', 0, 30),
+      vatAmount: v.vatAmount == null ? null : money(v.vatAmount, p + '.vatAmount', { nonNegative: true }), number: str(v.number || '', p + '.number', { max: 40 }), ice: str(v.ice || '', p + '.ice', { max: 20 }),
+      payment: enumv(v.payment || '', p + '.payment', ['', 'cash', 'card', 'bank']), catId: v.catId ? id(v.catId, p + '.catId') : '', acctId: v.acctId ? id(v.acctId, p + '.acctId') : '',
+      txId: v.txId ? id(v.txId, p + '.txId') : '', recId: v.recId ? id(v.recId, p + '.recId') : '', due: optDate(v.due, p + '.due'), period: str(v.period || '', p + '.period', { max: 40 }),
+      contract: str(v.contract || '', p + '.contract', { max: 24 }), note: str(v.note || '', p + '.note', { max: 120 }), lang: enumv(v.lang || 'fr', p + '.lang', ['en', 'fr', 'ar']),
+      hash: v.hash ? str(v.hash, p + '.hash', { min: 64, max: 64, pattern: /^[a-f0-9]{64}$/ }) : '', text: str(v.text || '', p + '.text', { max: 20000 }), addedAt: int(v.addedAt == null ? 0 : v.addedAt, p + '.addedAt', 0, 9e15) };
+    it.tags = arr(v.tags || [], p + '.tags', 8).map((x, k) => str(x, p + '.tags[' + k + ']', { min: 1, max: 20 }));
+    it.lines = arr(v.lines || [], p + '.lines', 30).map((x, k) => { const q = p + '.lines[' + k + ']'; obj(x, q); return { n: str(x.n || '', q + '.n', { max: 60 }), q: decimal(x.q == null ? 1 : x.q, q + '.q', 3, { min: 0, max: 99999 }), p: money(x.p, q + '.p', { nonNegative: true }) }; });
+    it.att = v.att == null ? null : atts([v.att], p + '.att')[0];
+    it.warranty = v.warranty == null ? null : (() => { const w = obj(v.warranty, p + '.warranty'); return { months: int(w.months, p + '.warranty.months', 1, 240), end: date(w.end, p + '.warranty.end') }; })();
+    it.alert = v.alert == null ? null : (() => { const w = obj(v.alert, p + '.alert'); return { pct: int(w.pct, p + '.alert.pct', 0, 100000), avg: money(w.avg, p + '.alert.avg', { nonNegative: true }) }; })();
+    if (it.txId && !out.transactions.some((t) => t.id === it.txId)) it.txId = '';         // the expense was deleted: the facture stays
+    return it;
+  });
+  const LRN = obj(IV.learn || {}, 'invoices.learn'), lk = Object.keys(LRN); if (lk.length > 500) fail('invoices.learn', 'too many items');
+  lk.forEach((k) => { const l = obj(LRN[k], 'invoices.learn.x'); out.invoices.learn[str(k, 'invoices.learn key', { min: 1, max: 40 })] = { name: str(l.name || '', 'invoices.learn.name', { max: 60 }), cat: l.cat ? id(l.cat, 'invoices.learn.cat') : '', acct: l.acct ? id(l.acct, 'invoices.learn.acct') : '', totalLabel: str(l.totalLabel || '', 'invoices.learn.totalLabel', { max: 30 }), n: int(l.n == null ? 1 : l.n, 'invoices.learn.n', 0, 9999) }; });
+  out.invoices.billers = arr(IV.billers || [], 'invoices.billers', 100).map((b, k) => { const q = 'invoices.billers[' + k + ']'; obj(b, q); return { name: str(b.name, q + '.name', { min: 2, max: 40 }), kind: enumv(b.kind || 'shop', q + '.kind', ['bill', 'shop']), cat: str(b.cat || '', q + '.cat', { max: 20, pattern: /^[a-z_]*$/ }) }; });
+
   const n = obj(doc.notified || {}, 'notified'); out.notified = {};
   const nk = Object.keys(n); if (nk.length > MAX_NOTIFIED) fail('notified', 'too many items');
   nk.forEach((k) => { out.notified[str(k, 'notified key', { min: 1, max: 100 })] = date(n[k], 'notified.' + 'value'); });
+  // life modules (health refunds, car, documents, split, projects, loans, investments, challenges, prices, review, tax, achievements, home)
+  out.mods = require('../modules/schema.js').make(fail)(doc.mods == null ? {} : doc.mods, require('../modules/model.js').MODS, 'mods');
   return out;
 }
 

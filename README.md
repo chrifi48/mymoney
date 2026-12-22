@@ -287,3 +287,28 @@ A full notification system that runs in the main process (so it keeps working wi
 - Update checks: 30 seconds after login, then every 6 hours. Only github.com, api.github.com, objects.githubusercontent.com and release-assets.githubusercontent.com are allowed (plus smtp.gmail.com:465 when e-mail is on).
 - The installer is **not code-signed** yet (`verifyUpdateCodeSignature: false`, no publisherName; the sha512 check in latest.yml stays on). When a certificate exists, see the TODO(code signing) in `src/main/updater.js`.
 - The portable exe has no auto-update. Local update test: set `MYMONEY_UPDATE_FEED=http://127.0.0.1:<port>` with `npm start` (works only in development).
+
+## 12. Factures: scan receipts and bills (version 1.7.0)
+
+**Use it:** press **Scan facture** (Dashboard, Transactions or the Factures page), or drop a file anywhere in the window, or press Ctrl+V after copying a picture, or use the Camera button. You always get a review screen first: check the orange fields, then **Save as expense**, **Save as bill to pay**, keep it in the library only, or discard.
+
+**Privacy:** the text is read on this computer by a built-in OCR engine (tesseract.js with French, Arabic and English data). Nothing is uploaded. Originals are encrypted attachments; the text found is stored inside your encrypted data so you can search it. The camera is only allowed while the camera window is open. A watched folder is chosen with the normal folder dialog and only *offers* new files.
+
+**Tips:** flat paper, good light, whole page in the picture. HEIC photos: if Windows cannot open them, share them as JPG. Export (ZIP + CSV) is **not encrypted** - the app warns you.
+
+**Installer size:** the OCR language files add about 5 MB, the OCR engine about 12 MB (see CHANGES.md for the measured numbers).
+
+### Checklist
+- Scan a supermarket receipt photo; a Lydec/ONEE bill PDF; an Inwi bill; a crumpled or rotated photo; a batch of 5; the same receipt twice ("Already added"); a purchase with a warranty; a watched folder; search in the Factures library.
+
+## Life modules (1.8.0)
+Toolbox screen with tiles for: Health refunds, Car, Documents, Ramadan, Split, Projects, Loans, Investments, Challenges, Monthly review, Prices, Year in review, Salary estimator, Achievements, Factures. A cash counter (Accounts), a monthly PDF report (Reports) and a mini window (tray or Ctrl+Alt+M). All data stays in the encrypted file. See CHANGES.md for details and decisions.
+
+## 16 improvements (1.9.0)
+Help Center + guided tours, undo/redo (Ctrl+Z / Ctrl+Y), cloud backup to a synced folder you choose (encrypted files only), data health check, opt-in error reports, import wizard (CSV/Excel, Money Manager, Wallet, Spendee, Monefy, Bluecoins), transaction templates, voice notes, retirement simulator, Children page (+ child filter in Reports), "Can I afford it?", website in `/website`, feedback button, accessibility (text size, high contrast, reduced motion, axe-core tests). See CHANGES.md for details and decisions.
+
+Website: `node website/build.js` (output in `website/dist`), published by `.github/workflows/pages.yml` once the source is pushed and Settings > Pages > Source is "GitHub Actions".
+Feedback e-mail: set `SUPPORT_EMAIL` in `src/main/support.js`.
+
+## Backup when you leave (1.10.0)
+When you quit or log out after changing data, MyMoney offers to save an encrypted copy to a USB drive, a Google Drive / OneDrive / Dropbox folder, a phone or SD card shown as a drive, or any folder (Settings > "Backup when I leave"). The copy is written to a temporary file, verified, then renamed; the last 10 are kept per place. On a new PC, "I already use MyMoney" finds the backups on your drives. See CHANGES.md.

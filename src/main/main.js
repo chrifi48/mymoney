@@ -15,7 +15,7 @@
  *  - The ONLY network use in the whole app: this process sends security emails through smtp.gmail.com:465 (TLS, certificate
  *    verified) via nodemailer - only when the user entered a Gmail App Password and email alerts are ON (src/auth/mailer.js).
  */
-const { app, BrowserWindow, ipcMain, dialog, Notification, Menu, Tray, nativeImage, powerMonitor, safeStorage, clipboard, session, protocol } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Notification, Menu, Tray, globalShortcut, screen, nativeImage, powerMonitor, safeStorage, clipboard, session, protocol } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -30,7 +30,7 @@ const NSvc = require('../notifications/service');      // notification system (s
 // Custom scheme used ONLY by the sandboxed PDF viewer window (must be registered before the app is ready).
 protocol.registerSchemesAsPrivileged([{ scheme: 'mymoney-view', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
 
-let win = null, tray = null, NS = null, U = null, quitting = false;
+let LEAVE = null, win = null, tray = null, NS = null, U = null, INV = null, MINI = null, quitting = false, camUntil = 0, micUntil = 0, EXTRA = null;
 const START_HIDDEN = process.argv.includes('--hidden');   // started with the computer: stay in the tray
 const ICON = path.join(__dirname, '..', 'assets', 'icon.png');
 const INDEX = path.join(__dirname, '..', 'renderer', 'index.html');
@@ -52,13 +52,13 @@ const P = {
   atts: () => path.join(app.getPath('userData'), 'attachments'),
   backups: () => path.join(app.getPath('userData'), 'backups'),
 };
-const MAX_DATA = 100 * 1024 * 1024, MAX_BACKUP = 300 * 1024 * 1024, MAX_ATT = 10 * 1024 * 1024, MAX_CSV = 20 * 1024 * 1024;
+const MAX_DATA = 100 * 1024 * 1024, MAX_BACKUP = 300 * 1024 * 1024, MAX_ATT = 20 * 1024 * 1024, MAX_CSV = 20 * 1024 * 1024;
 const ID32 = /^[a-f0-9]{32}$/;
 
 // ======================================================================
 // Network / CSP / permissions (Section 1)
 // ======================================================================
-const CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; connect-src 'none'";
+const CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; connect-src 'none'";
 /** Same policy for <meta> tags (frame-ancestors is not allowed there and only produces a console warning). */
 const CSP_META = CSP.replace(" frame-ancestors 'none';", '');
 const LOCAL_PROTOCOLS = new Set(['file:', 'data:', 'blob:']);
@@ -77,8 +77,11 @@ function hardenSession(ses, extraProtocols, opts) {
   });
   // (the PDF-viewer session skips our page CSP: it would block Chromium's built-in viewer; that session only ever shows one private, sniffed PDF)
   if (!(opts && opts.noCsp)) ses.webRequest.onHeadersReceived((details, cb) => cb({ responseHeaders: Object.assign({}, details.responseHeaders, { 'Content-Security-Policy': [CSP] }) }));
-  ses.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
-  ses.setPermissionCheckHandler(() => false);
+  // The camera is the ONLY permission ever granted: video only, to our window, for 2 minutes after the user pressed "Use the camera" on the scan screen.
+  // The microphone is granted the same way: audio only, to our window, for 15 seconds after the user pressed the record button.
+  const camOk = (wc, perm, types) => perm === 'media' && !!win && wc === win.webContents && (types || []).length > 0 && ((Date.now() < camUntil && types.every((t) => t === 'video')) || (Date.now() < micUntil && types.every((t) => t === 'audio')));
+  ses.setPermissionRequestHandler((wc, perm, cb, details) => cb(camOk(wc, perm, details && details.mediaTypes)));
+  ses.setPermissionCheckHandler((wc, perm, _origin, details) => camOk(wc, perm, details && details.mediaType ? [details.mediaType] : ['video']));
   if (ses.setDevicePermissionHandler) ses.setDevicePermissionHandler(() => false);
 }
 
@@ -120,7 +123,8 @@ const Mailer = require('../auth/mailer');
 const Texts = require('../auth/texts');
 const DEFAULTS = { email: '' };   // no built-in address: every user enters their own Gmail (sender) and App Password
 
-const secDefault = () => ({ v: 2, pin: null, name: '', lang: 'en', lock: null, macKey: null, autoLockMin: 5, privateNotifications: true, screenshotProtection: false, hideAmountsOnStart: false, lastBackup: null, lastBackupEncrypted: false, preLog: [], mail: null, mailStatus: null, mailq: { items: [], sent: [] }, trustTok: null, upd: { auto: true, lastChecked: 0, lastRunVersion: '', pendingVerify: false } });
+const leaveDefault = () => ({ mode: 'always', keep: 10, saved: '', cur: '', askedDay: '', skipDay: '', sel: [], other: '', last: {}, ext: 0 });
+const secDefault = () => ({ v: 2, leave: leaveDefault(), pin: null, name: '', lang: 'en', lock: null, macKey: null, autoLockMin: 5, privateNotifications: true, screenshotProtection: false, hideAmountsOnStart: false, lastBackup: null, lastBackupEncrypted: false, preLog: [], mail: null, mailStatus: null, mailq: { items: [], sent: [] }, trustTok: null, upd: { auto: true, lastChecked: 0, lastRunVersion: '', pendingVerify: false }, mini: { shortcut: 'CommandOrControl+Alt+M', opacity: 100, x: null, y: null }, cloud: { dir: '', on: false, last: 0, ok: true, changes: 0 } });
 let sec = secDefault();
 function loadSec() {
   const o = secDefault();
@@ -129,6 +133,15 @@ function loadSec() {
     // legacy (version 1) PIN hash: only read so an existing PIN can be checked once during the move to the new login
     if (j.pin && /^[a-f0-9]{32}$/.test(j.pin.salt) && /^[a-f0-9]{64}$/.test(j.pin.hash)) { K.checkKdf({ name: 'scrypt', N: j.pin.N, r: j.pin.r, p: j.pin.p }); o.pin = { salt: j.pin.salt, hash: j.pin.hash, N: j.pin.N, r: j.pin.r, p: j.pin.p }; }
     if (j.upd && typeof j.upd === 'object') o.upd = { auto: j.upd.auto !== false, lastChecked: Number.isFinite(j.upd.lastChecked) ? j.upd.lastChecked : 0, lastRunVersion: typeof j.upd.lastRunVersion === 'string' ? j.upd.lastRunVersion.slice(0, 20) : '', pendingVerify: j.upd.pendingVerify === true };
+    if (j.mini && typeof j.mini === 'object') { const m = j.mini; o.mini = { shortcut: typeof m.shortcut === 'string' && /^[A-Za-z0-9+]{1,40}$/.test(m.shortcut) ? m.shortcut : o.mini.shortcut, opacity: Number.isInteger(m.opacity) && m.opacity >= 40 && m.opacity <= 100 ? m.opacity : 100, x: Number.isInteger(m.x) ? m.x : null, y: Number.isInteger(m.y) ? m.y : null }; }
+    if (j.cloud && typeof j.cloud === 'object') { const c = j.cloud; o.cloud = { dir: typeof c.dir === 'string' && c.dir.length < 400 && !/[\u0000-\u001F]/.test(c.dir) ? c.dir : '', on: c.on === true, last: Number.isFinite(c.last) ? c.last : 0, ok: c.ok !== false, changes: Number.isInteger(c.changes) && c.changes >= 0 ? Math.min(c.changes, 1e6) : 0 }; }
+    if (j.leave && typeof j.leave === 'object') {
+      const l = j.leave, d = o.leave, hex = (x) => (typeof x === 'string' && /^[a-f0-9]{64}$/.test(x) ? x : ''), day = (x) => (typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x) ? x : '');
+      o.leave = { mode: ['always', 'daily', 'never'].includes(l.mode) ? l.mode : d.mode, keep: [0, 5, 10, 20].includes(l.keep) ? l.keep : d.keep, saved: hex(l.saved), cur: hex(l.cur), askedDay: day(l.askedDay), skipDay: day(l.skipDay),
+        sel: Array.isArray(l.sel) ? l.sel.filter((x) => typeof x === 'string' && /^[dso]:[A-Za-z0-9]{1,16}$/.test(x)).slice(0, 20) : [], other: typeof l.other === 'string' && l.other.length < 400 && !/[\u0000-\u001F]/.test(l.other) ? l.other : '',
+        last: {}, ext: Number.isFinite(l.ext) ? l.ext : 0 };
+      if (l.last && typeof l.last === 'object') Object.keys(l.last).slice(0, 40).forEach((k) => { if (/^[dso]:[A-Za-z0-9]{1,16}$/.test(k) && Number.isFinite(l.last[k])) o.leave.last[k] = l.last[k]; });
+    }
     if (j.notif && typeof j.notif === 'object') o.notif = j.notif;      // notification settings (sanitized by the notification service)
     if (typeof j.name === 'string') o.name = j.name.replace(/[\u0000-\u001F]/g, ' ').slice(0, 40);
     if (['en', 'fr', 'ar'].includes(j.lang)) o.lang = j.lang;
@@ -162,7 +175,7 @@ let envHeader = null;           // { kdf, wraps } of the data file while logged 
 let acct = null;                // decrypted account (profile, 2FA, email, activity log) - only while logged in
 let fileKind = 'none';          // 'none' (first run) | 'plain' (old version, to migrate) | 'enc'
 let stage = 'locked';           // 'locked' -> (password ok) -> 'twofa' | 'reset' -> 'unlocked'
-let unlocked = false, viaRecovery = false, lastActivity = Date.now(), sessionStart = 0, tfaFails = 0;
+let unlocked = false, viaRecovery = false, lastActivity = Date.now(), sessionStart = 0, tfaFails = 0, reauthAt = 0, pageProtect = false;
 let pendingBackup = null;       // result of backup:pick / backup:decrypt, waits for the user's confirmation
 let regState = null;            // registration / migration in progress (nothing is written to disk until the last step)
 let quick = null;               // { wrap, kdf, fails } quick-unlock PIN, memory only, same session
@@ -237,7 +250,9 @@ function writeDoc(doc) {
   K.atomicWrite(P.data(), out);
   if (fileKind === 'none') fileKind = 'plain';
   sweepAttachments(clean);
+  { const h = K.sha256(json); if (sec.leave.cur !== h) { sec.leave.cur = h; try { saveSec(); } catch (_) { /* ignore */ } } }   // "changed since the last backup?" is a comparison of two hashes
   if (NS) NS.setData(clean);
+  if (EXTRA) EXTRA.afterSave();
   return clean;
 }
 /** Rewrite only the key wraps (password change, recovery key regeneration). The encrypted data block is untouched. */
@@ -260,11 +275,16 @@ function autoBackupCurrent(tag) {
 const attPath = (id) => { if (!ID32.test(id)) throw new AppError('INVALID_INPUT', 'Invalid attachment id'); const p = path.join(P.atts(), id + '.att'); if (!K.isInside(P.atts(), p)) throw new AppError('INVALID_INPUT', 'Invalid path'); return p; };
 function listAttFiles() { try { return fs.readdirSync(P.atts()).filter((n) => /^[a-f0-9]{32}\.att$/.test(n)); } catch (_) { return []; } }
 /** Delete (securely) attachment files no transaction refers to any more. Very recent files are spared (a form may still be open). */
+const orphanSince = new Map();          // id -> time it was first seen unused (so Undo of a delete can still bring the file back for 10 minutes)
 function sweepAttachments(doc) {
   const used = new Set(V.attachmentIds(doc).map((a) => a.id));
   listAttFiles().forEach((n) => {
-    const f = path.join(P.atts(), n);
-    try { if (!used.has(n.slice(0, 32)) && Date.now() - fs.statSync(f).mtimeMs > 600000 * T) K.secureDelete(f); } catch (_) { /* ignore */ }
+    const f = path.join(P.atts(), n), id = n.slice(0, 32);
+    try {
+      if (used.has(id)) { orphanSince.delete(id); return; }
+      if (!orphanSince.has(id)) orphanSince.set(id, Date.now());
+      if (Date.now() - fs.statSync(f).mtimeMs > 600000 * T && Date.now() - orphanSince.get(id) > 600000 * T) { K.secureDelete(f); orphanSince.delete(id); }
+    } catch (_) { /* ignore */ }
   });
 }
 function storeAttachment(id, buf) {
@@ -330,7 +350,7 @@ function makeNS() {
     sec: () => sec, saveSec: () => { try { saveSec(); } catch (_) { /* ignore */ } }, acct: () => acct, saveAcct: () => { try { saveAcct(); } catch (_) { /* ignore */ } },
     win: () => win, showWin, isLocked: () => !unlocked, lang: () => sec.lang, now: () => Date.now(), today: () => new Date().toISOString().slice(0, 10),
     mailOn: () => !!(mailCfg && mailCfg.enabled && mailq), mailq: () => mailq, setUnread, applyLoginItem,
-    ext: () => ({ backupAgeDays: sec.lastBackup ? Math.floor((Date.now() - Date.parse(sec.lastBackup)) / 86400e3) : null, backupLast: sec.lastBackup ? Date.parse(sec.lastBackup) : 0 }),
+    ext: () => ({ cloudOn: !!sec.cloud.on, cloudAgeDays: sec.cloud.on && sec.cloud.last ? Math.floor((Date.now() - sec.cloud.last) / 86400e3) : null, cloudOk: sec.cloud.ok !== false && (!sec.cloud.on || !EXTRA || EXTRA.dirOk()), backupAgeDays: sec.lastBackup ? Math.floor((Date.now() - Date.parse(sec.lastBackup)) / 86400e3) : null, backupLast: sec.lastBackup ? Date.parse(sec.lastBackup) : 0 }),
     noTick: () => !NOTIF_AUTO(),
   });
   return svc;
@@ -413,7 +433,7 @@ function init() {
       if (s && /^[a-f0-9]{32}$/.test(s.pinSalt || '') && /^[a-f0-9]{64}$/.test(s.pinHash || '')) { sec.pin = { salt: s.pinSalt, hash: s.pinHash, N: 16384, r: 8, p: 1 }; saveSec(); }
     } catch (_) { /* ignore */ }
   }
-  wipe(dek); dek = null; envHeader = null; acct = null; stage = 'locked'; unlocked = false; viaRecovery = false; pendingBackup = null; regState = null; tfaPending = null; tfaFails = 0; quick = null;
+  wipe(dek); dek = null; envHeader = null; acct = null; stage = 'locked'; unlocked = false; if (INV) INV.onLock(); if (MINI) MINI.onLock(); viaRecovery = false; pendingBackup = null; regState = null; tfaPending = null; tfaFails = 0; quick = null;
   // brute-force counter (tamper-evident)
   let key = getMacKey();
   if (!key) { key = crypto.randomBytes(32); sec.macKey = protect(key) || 'pl:' + key.toString('base64'); sec.lock = null; }
@@ -424,7 +444,7 @@ function init() {
 }
 
 /** Screenshots / screen recording of this window are ALWAYS blocked on login, recovery and setup screens (they can show secrets). */
-function applyProtection() { try { if (win && !win.isDestroyed()) win.setContentProtection(stage !== 'unlocked' || !!sec.screenshotProtection); } catch (_) { /* ignore */ } }
+function applyProtection() { try { if (win && !win.isDestroyed()) win.setContentProtection(stage !== 'unlocked' || !!sec.screenshotProtection || pageProtect); } catch (_) { /* ignore */ } }
 
 // ======================================================================
 // Account file, activity log, alerts
@@ -485,7 +505,7 @@ function openAccount(key) {
   if (sec.preLog.length) { sec.preLog.forEach((e) => acct.log.push(e)); acct.log.sort((a, b) => a.t - b.t); sec.preLog = []; saveSec(); }
 }
 function dropToLogin() {
-  wipe(dek); dek = null; envHeader = null; acct = null; stage = 'locked'; unlocked = false; viaRecovery = false; tfaFails = 0; tfaPending = null;
+  wipe(dek); dek = null; envHeader = null; acct = null; stage = 'locked'; unlocked = false; if (INV) INV.onLock(); if (MINI) MINI.onLock(); viaRecovery = false; tfaFails = 0; tfaPending = null;
   applyProtection();
 }
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
@@ -509,7 +529,7 @@ function finishLogin(method) {
   stage = 'unlocked'; unlocked = true; if (method !== 'quick') sessionStart = Date.now(); lastActivity = Date.now(); tfaFails = 0; viaRecovery = false; tfaPending = null;
   lockout.ok();
   if (NS) NS.onUnlock();
-  if (U) U.afterLogin();                                         // update check 30 s after the login
+  if (U) U.afterLogin(); if (INV) INV.onUnlock();                                         // update check 30 s after the login
   const sinceInfo = acct.lastLogin ? Acct.since(acct, acct.lastLogin) : { failed: 0, last: 0, lockouts: 0 };
   Acct.logEvent(acct, 'login.ok', { m: method }); acct.lastLogin = Date.now();
   // reminders (each at most once a month): 2FA off, password very old, few backup codes
@@ -560,10 +580,11 @@ async function requireReauth(proof, { allowBackup = false } = {}) {
 const clearQuick = () => { if (quick) { quick = null; } };
 /** full=true (log out, session expired): nothing stays in memory, the next open needs password + 2FA. A normal lock may keep the quick-unlock wrap (memory only). */
 function lockNow(full) {
+  pageProtect = false; reauthAt = 0;
   if (stage === 'locked' && !dek) return false;
   if (full) clearQuick();
   if (NS) NS.onLock();                                          // keep only the private calendar so reminders still work while locked
-  wipe(dek); dek = null; envHeader = null; acct = null; stage = 'locked'; unlocked = false; viaRecovery = false; pendingBackup = null; tfaFails = 0; tfaPending = null;
+  wipe(dek); dek = null; envHeader = null; acct = null; stage = 'locked'; unlocked = false; if (INV) INV.onLock(); if (MINI) MINI.onLock(); viaRecovery = false; pendingBackup = null; tfaFails = 0; tfaPending = null;
   BrowserWindow.getAllWindows().forEach((w) => { if (w !== win && !w.isDestroyed()) w.destroy(); });   // close the PDF viewer
   applyProtection();
   if (win && !win.isDestroyed()) win.webContents.send('app:locked');
@@ -675,7 +696,12 @@ handle('auth:quickUnlock', async (pin) => {
   return Object.assign({ ok: true }, finishLogin('quick'));
 }, { open: true });
 handle('auth:lock', () => ({ ok: true, locked: lockNow(false) }), { open: true });
-handle('auth:logout', () => ({ ok: true, locked: lockNow(true) }), { open: true });
+handle('auth:logout', () => Object.assign({ ok: true }, logoutRequest()), { open: true });
+// re-check the password before showing a document number (needed when the session is older than 5 minutes)
+handle('auth:recent', () => ({ ok: true, recent: Date.now() - Math.max(reauthAt, sessionStart || 0) < 5 * 60 * 1000 }));
+handle('auth:reconfirm', async (password) => { secretOk(password, 'password'); await tryKey('pw', password); reauthAt = Date.now(); return { ok: true }; });
+// the Documents page is never captured by screenshots / screen sharing (always on while it is open)
+handle('ui:protect', (on) => { pageProtect = on === true; applyProtection(); return { ok: true }; });
 handle('auth:activity', () => { if (unlocked) lastActivity = Date.now(); return { ok: true }; }, { open: true });
 handle('pw:check', (password, name, email) => {
   V.str(password, 'password', { max: 128 }); const nm = typeof name === 'string' ? name.slice(0, 40) : '', em = typeof email === 'string' ? email.slice(0, 254).split('@')[0] : '';
@@ -995,7 +1021,7 @@ handle('sec:set', (patch) => {
 
 // ---------- backup / restore ----------
 const BACKUP_FILTER = [{ name: 'MyMoney backup', extensions: ['mymoney', 'json'] }];
-handle('backup:export', async () => {
+function buildBackup() {
   const doc = readDoc(); if (!doc) throw new AppError('STATE', 'Nothing to back up');
   const atts = {}; let total = 0;
   V.attachmentIds(doc).forEach((a) => {
@@ -1004,14 +1030,53 @@ handle('backup:export', async () => {
     total += got.buf.length; if (total > 150 * 1024 * 1024) throw new AppError('TOO_BIG', 'Attachments too large for one backup');
     atts[a.id] = { mime: got.mime, b64: got.buf.toString('base64') };
   });
-  const payload = JSON.stringify({ data: doc, attachments: atts });
+  const pl = { data: doc, attachments: atts };
+  if (fileKind === 'enc') { try { pl.account = readText(P.acct(), 20 * 1024 * 1024); } catch (_) { /* no account file */ } }    // lets a new PC restore the login profile + 2FA too (it is encrypted with the same key)
+  const payload = JSON.stringify(pl);
   const text = fileKind === 'enc'
     ? K.encryptDoc(dek, { kdf: envHeader.kdf, wraps: envHeader.wraps, extra: { kind: 'backup' } }, payload, K.AAD_BACKUP)     // encrypted exactly like the data file
     : JSON.stringify({ app: 'MyMoney', v: 2, kind: 'backup', sha256: K.sha256(payload), payload });                              // plain + checksum
+  return { text, encrypted: fileKind === 'enc' };
+}
+/** Backup of a LOCKED app: copies the files that are already encrypted (data, account, attachments) into one container. Needs no password. */
+function buildSnapshot() {
+  if (fileKind !== 'enc') throw new AppError('STATE', 'Only an encrypted data file can be backed up while locked');
+  const pl = { data: readText(P.data()), acct: '', atts: {} }; let total = 0;
+  try { if (fs.existsSync(P.acct())) pl.acct = readText(P.acct(), 20 * 1024 * 1024); } catch (_) { /* no account file */ }
+  listAttFiles().forEach((n) => { const raw = K.readLimited(path.join(P.atts(), n), MAX_ATT + 1024); total += raw.length; if (total > 150 * 1024 * 1024) throw new AppError('TOO_BIG', 'Attachments too large for one backup'); pl.atts[n.slice(0, 32)] = raw.toString('base64'); });
+  const payload = JSON.stringify(pl);
+  return { text: JSON.stringify({ app: 'MyMoney', v: 2, kind: 'snapshot', sha256: K.sha256(payload), payload }), encrypted: true, snapshot: true };
+}
+/** A backup (any kind) as produced by this app: throws unless it is intact. With the key we also check the authentication tag. */
+function verifyBackupText(text) {
+  const p = K.parseFile(text);
+  if (p.kind === 'enc') { if (p.env.kind !== 'backup') throw new AppError('DAMAGED', 'Not a backup'); if (dek) K.decryptDoc(dek, p.env, K.AAD_BACKUP); return true; }
+  const j = p.doc; if (!j || typeof j.payload !== 'string' || K.sha256(j.payload) !== j.sha256) throw new AppError('DAMAGED', 'Checksum mismatch');
+  if (j.kind === 'snapshot') { const pl = JSON.parse(j.payload); K.parseFile(pl.data); return true; }
+  return j.kind === 'backup';
+}
+/** Opens the payload of a pending (picked) backup with the key that the secret unwrapped. */
+function pendingPayload(pend, key) {
+  if (!pend.snap) return K.decryptDoc(key, pend.env, K.AAD_BACKUP);
+  const pl = JSON.parse(pend.snap.payload), dp = K.parseFile(pl.data), doc = JSON.parse(K.decryptDoc(key, dp.env)), attachments = {};
+  Object.keys(pl.atts || {}).forEach((id) => { if (!ID32.test(id)) return; try { const raw = Buffer.from(pl.atts[id], 'base64'), buf = K.isEncryptedBuffer(raw) ? K.decryptBuffer(key, raw) : raw, mime = K.sniffType(buf); if (mime) attachments[id] = { mime, b64: buf.toString('base64') }; } catch (_) { /* skip a damaged attachment */ } });
+  return JSON.stringify({ data: doc, attachments, account: pl.acct || undefined });
+}
+/** A snapshot file picked for restore: checks the checksum, returns the pending record (no secret needed yet). */
+function stageSnapshot(j, extra) {
+  if (typeof j.payload !== 'string' || typeof j.sha256 !== 'string' || K.sha256(j.payload) !== j.sha256) throw new AppError('DAMAGED', 'The backup is damaged (checksum mismatch)');
+  let env; try { env = K.parseFile(JSON.parse(j.payload).data).env; } catch (_) { env = null; }
+  if (!env) throw new AppError('INVALID_FILE', 'This is not a MyMoney backup');
+  const token = crypto.randomBytes(16).toString('hex'); pendingBackup = Object.assign({ token, env, snap: j, exp: Date.now() + 10 * 60000 }, extra || {});
+  return token;
+}
+function markSaved() { if (sec.leave.cur && sec.leave.saved !== sec.leave.cur) { sec.leave.saved = sec.leave.cur; try { saveSec(); } catch (_) { /* ignore */ } } }
+handle('backup:export', async () => {
+  const { text } = buildBackup();
   const r = await dialog.showSaveDialog(win, { defaultPath: `mymoney-backup-${new Date().toISOString().slice(0, 10)}.mymoney`, filters: BACKUP_FILTER });
   if (r.canceled || !r.filePath) return { ok: false, canceled: true };
   K.atomicWrite(r.filePath, text);
-  sec.lastBackup = new Date().toISOString(); sec.lastBackupEncrypted = fileKind === 'enc'; saveSec(); logEvent('data.export', { k: 'backup' });
+  sec.lastBackup = new Date().toISOString(); sec.lastBackupEncrypted = fileKind === 'enc'; markSaved(); saveSec(); logEvent('data.export', { k: 'backup' });
   return { ok: true, path: r.filePath, encrypted: fileKind === 'enc' };
 });
 function stagePending(doc, atts, extra) {
@@ -1032,22 +1097,27 @@ function loadPayload(payload) {
   return { doc, atts };
 }
 handle('backup:pick', async () => {
-  const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: BACKUP_FILTER });
+  const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: BACKUP_FILTER, defaultPath: (EXTRA && EXTRA.cloudDir()) || undefined });
   if (r.canceled || !r.filePaths[0]) return { ok: false, canceled: true };
-  const p = K.parseFile(readText(r.filePaths[0], MAX_BACKUP));                          // size limit enforced before reading
+  return stageFromFile(r.filePaths[0]);
+});
+/** A backup file (picked by hand or found on a drive) -> pending restore. Same checks either way. */
+function stageFromFile(file) {
+  const p = K.parseFile(readText(file, MAX_BACKUP));                          // size limit enforced before reading
   if (p.kind === 'enc') {
     if (p.env.kind !== 'backup') throw new AppError('INVALID_FILE', 'This is not a MyMoney backup');
     const token = crypto.randomBytes(16).toString('hex'); pendingBackup = { token, env: p.env, exp: Date.now() + 5 * 60000 };
     return { ok: true, token, encrypted: true };
   }
   const j = p.doc;
+  if (j.kind === 'snapshot') return { ok: true, token: stageSnapshot(j), encrypted: true };
   if (j.kind === 'backup' && j.v === 2) {                                              // v2 plain backup: verify the checksum
     if (typeof j.payload !== 'string' || typeof j.sha256 !== 'string' || K.sha256(j.payload) !== j.sha256) throw new AppError('DAMAGED', 'The backup is damaged (checksum mismatch)');
     const o = loadPayload(j.payload); return stagePending(o.doc, o.atts, { checksum: true });
   }
   if (Array.isArray(j.transactions) && j.settings) return stagePending(V.sanitize(j), {}, { legacy: true });   // v1 raw backup: no checksum exists
   throw new AppError('INVALID_FILE', 'This is not a MyMoney backup');
-});
+}
 handle('backup:decrypt', async (token, secret) => {
   V.str(token, 'token', { min: 32, max: 32 }); V.str(secret, 'secret', { min: 4, max: 128 });
   if (!pendingBackup || pendingBackup.token !== token || !pendingBackup.env || pendingBackup.exp < Date.now()) throw new AppError('STATE', 'Pick the backup file again');
@@ -1057,7 +1127,7 @@ handle('backup:decrypt', async (token, secret) => {
   try { key = await K.unwrapDek(env.wraps.pw, secret, env.kdf); } catch (e) { if (e.code !== 'BAD_SECRET') throw e; }
   if (!key && rk) { try { key = await K.unwrapDek(env.wraps.rk, rk, env.kdf); } catch (e) { if (e.code !== 'BAD_SECRET') throw e; } }
   if (!key) { registerFailure('login.failed', { m: 'backup' }); throw new AppError('BAD_SECRET', 'Wrong password', { waitMs: lockout.wait() }); }
-  let payload; try { payload = K.decryptDoc(key, env, K.AAD_BACKUP); } catch (e) { throw new AppError('DAMAGED', 'File damaged or wrong password'); }   // tag check: a tampered backup is refused
+  let payload; try { payload = pendingPayload(pendingBackup, key); } catch (e) { throw new AppError('DAMAGED', 'File damaged or wrong password'); }   // tag check: a tampered backup is refused
   wipe(key);
   const o = loadPayload(payload); return stagePending(o.doc, o.atts, { checksum: true });
 });
@@ -1071,11 +1141,65 @@ handle('backup:apply', (token) => {
   return { ok: true };
 });
 
+// ---------- "I already use MyMoney": restore a backup on a NEW computer (only possible while the app has no data and no account) ----------
+handle('newpc:pick', async () => {
+  needState('register');
+  const dflt = EXTRA && EXTRA.detect()[0];
+  const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: BACKUP_FILTER, defaultPath: dflt ? path.join(dflt.path, 'MyMoney-Backups') : undefined });
+  if (r.canceled || !r.filePaths[0]) return { ok: false, canceled: true };
+  return stageNewPc(r.filePaths[0]);
+}, { open: true });
+function stageNewPc(file) {
+  const p = K.parseFile(readText(file, MAX_BACKUP));
+  if (p.kind === 'plain' && p.doc && p.doc.kind === 'snapshot') return { ok: true, token: stageSnapshot(p.doc, { newpc: true }) };
+  if (p.kind !== 'enc' || p.env.kind !== 'backup') throw new AppError('INVALID_FILE', 'This is not an encrypted MyMoney backup');
+  const token = crypto.randomBytes(16).toString('hex'); pendingBackup = { token, env: p.env, exp: Date.now() + 10 * 60000, newpc: true };
+  return { ok: true, token };
+}
+handle('newpc:apply', async (token, secret) => {
+  needState('register'); V.str(token, 'token', { min: 32, max: 32 }); V.str(secret, 'secret', { min: 4, max: 128 });
+  if (!pendingBackup || !pendingBackup.newpc || pendingBackup.token !== token || pendingBackup.exp < Date.now()) throw new AppError('STATE', 'Pick the backup file again');
+  const wait = lockout.wait(); if (wait > 0) throw new AppError('LOCKED_OUT', 'Too many attempts', { waitMs: wait });
+  const env = pendingBackup.env; let key = null; const rk = K.normalizeRecoveryKey(secret);
+  try { key = await K.unwrapDek(env.wraps.pw, secret, env.kdf); } catch (e) { if (e.code !== 'BAD_SECRET') throw e; }
+  if (!key && rk) { try { key = await K.unwrapDek(env.wraps.rk, rk, env.kdf); } catch (e) { if (e.code !== 'BAD_SECRET') throw e; } }
+  if (!key) { registerFailure('login.failed', { m: 'newpc' }); throw new AppError('BAD_SECRET', 'Wrong password', { waitMs: lockout.wait() }); }
+  let payload; try { payload = pendingPayload(pendingBackup, key); } catch (e) { wipe(key); throw new AppError('DAMAGED', 'File damaged or wrong password'); }
+  let pl; try { pl = JSON.parse(payload); } catch (_) { wipe(key); throw new AppError('DAMAGED', 'File damaged'); }
+  if (typeof pl.account !== 'string') { wipe(key); throw new AppError('NO_ACCOUNT', 'This backup has no login profile: create a new account, then restore it in Settings'); }
+  let a; try { a = Acct.decode(key, pl.account); } catch (_) { wipe(key); throw new AppError('DAMAGED', 'The login profile in this backup is damaged'); }
+  const o = loadPayload(payload);
+  pendingBackup = null;
+  dek = key; envHeader = { kdf: env.kdf, wraps: env.wraps }; fileKind = 'enc';
+  try {
+    Object.keys(o.atts).forEach((id) => storeAttachment(id, o.atts[id]));
+    writeDoc(o.doc);
+    K.atomicWrite(P.acct(), pl.account); try { K.atomicWrite(P.acct() + '.bak', pl.account); } catch (_) { /* ignore */ }
+    sec.name = String((a.profile && a.profile.name) || '').replace(/[\u0000-\u001F]/g, ' ').slice(0, 40); saveSec();
+  } catch (e) {
+    try { fs.rmSync(P.data(), { force: true }); fs.rmSync(P.bak(), { force: true }); fs.rmSync(P.acct(), { force: true }); fs.rmSync(P.acct() + '.bak', { force: true }); } catch (_) { /* ignore */ }
+    fileKind = 'none'; wipe(dek); dek = null; envHeader = null; throw e;
+  }
+  wipe(dek); dek = null; envHeader = null;
+  logEvent('data.restored', { k: 'newpc' });
+  return { ok: true };
+}, { open: true });
+
 // ---------- CSV / file export ----------
 handle('csv:open', async () => {
   const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'CSV', extensions: ['csv', 'txt'] }] });
   if (r.canceled || !r.filePaths[0]) return { ok: false, canceled: true };
   return { ok: true, text: readText(r.filePaths[0], MAX_CSV) };                       // imported text is treated as plain text by the UI, never evaluated
+});
+handle('import:open', async () => {
+  const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'CSV / Excel', extensions: ['csv', 'txt', 'xlsx'] }] });
+  if (r.canceled || !r.filePaths[0]) return { ok: false, canceled: true };
+  const p = r.filePaths[0], ext = path.extname(p).slice(1).toLowerCase();
+  if (ext === 'xlsx') {
+    if (fs.statSync(p).size > 30 * 1024 * 1024) throw new AppError('INVALID_INPUT', 'File too large');
+    return { ok: true, kind: 'xlsx', b64: fs.readFileSync(p).toString('base64') };
+  }
+  return { ok: true, kind: 'text', text: readText(p, MAX_CSV) };
 });
 handle('file:save', async (name, text) => {
   V.str(name, 'name', { min: 1, max: 120 }); V.str(text, 'text', { max: 60 * 1024 * 1024 });
@@ -1121,7 +1245,7 @@ handle('pdf:save', async (name, html, lang) => {
 
 // ---------- notifications, clipboard, printing the recovery key ----------
 // ---------- notification centre + settings (the page asks, this process validates) ----------
-const NCATS = ['bills', 'salary', 'budget', 'balance', 'goals', 'debts', 'gold', 'habits', 'data', 'updates', 'security'];
+const NCATS = ['bills', 'salary', 'budget', 'balance', 'goals', 'debts', 'gold', 'habits', 'data', 'updates', 'docs', 'security'];
 const nid = (v) => V.str(v, 'id', { min: 16, max: 16, pattern: /^[a-f0-9]{16}$/ });
 const need = () => { if (!NS) throw new AppError('INTERNAL', 'Not ready'); return NS; };
 handle('notif:get', () => { const r = need().getSettings(); r.askStart = !NS.store.startAsked; r.version = require('../../package.json').version; return { ok: true, ...r }; });
@@ -1184,12 +1308,50 @@ handle('att:add', async () => {
   if (r.canceled || !r.filePaths[0]) return { ok: false, canceled: true };
   const buf = K.readLimited(r.filePaths[0], MAX_ATT);                                   // size checked before reading (max 10 MB)
   const mime = K.sniffType(buf);                                                        // REAL type from the first bytes, not the extension
-  if (!mime) throw new AppError('INVALID_FILE', 'Only JPG, PNG, WEBP and PDF files are allowed');
+  if (!mime || mime.startsWith('audio/')) throw new AppError('INVALID_FILE', 'Only JPG, PNG, WEBP and PDF files are allowed');
   const id = crypto.randomBytes(16).toString('hex');                                    // random name: the original file name is never used as a path
   storeAttachment(id, buf);
   const label = path.basename(r.filePaths[0], path.extname(r.filePaths[0])).replace(/[\u0000-\u001F<>]/g, '').slice(0, 60);
   return { ok: true, att: { id, mime, size: buf.length, label } };
 });
+INV = require('./invoices').register({ handle, V, K, AppError, dialog, win: () => win, send: (ch, d) => { try { if (win && !win.isDestroyed()) win.webContents.send(ch, d); } catch (_) { /* ignore */ } },
+  acct: () => acct, saveAcct, unlocked: () => unlocked, NS: () => NS, T: () => T, storeAttachment, loadAttachment, camAllow: () => { camUntil = Date.now() + 120000 * T; } });
+EXTRA = require('./extras').register({ handle, V, K, AppError, dialog, app, shell: require('electron').shell, T, ipcMain, win: () => win, isMain: (s) => !!win && !win.isDestroyed() && s === win.webContents, send: (ch, d) => { try { if (win && !win.isDestroyed()) win.webContents.send(ch, d); } catch (_) { /* ignore */ } },
+  micArm: () => { micUntil = Date.now() + 15000 * T; }, storeAttachment, listAtt: listAttFiles, buildBackup, markSaved, sec: () => sec, saveSec: () => { try { saveSec(); } catch (_) { /* ignore */ } }, isUnlocked: () => unlocked });
+// ---------- "Back up before you leave" (popup on quit / log out) ----------
+const LEAVE_ON = () => !IS_TEST || process.env.MYMONEY_LEAVE === '1';        // most automatic tests quit by themselves: they must never meet the popup
+LEAVE = require('./leave').register({ handle, V, K, AppError, dialog, app, T, win: () => win, sec: () => sec, saveSec: () => { try { saveSec(); } catch (_) { /* ignore */ } }, isUnlocked: () => unlocked,
+  buildBackup, buildSnapshot, verify: verifyBackupText, markSaved, dirty: () => !!sec.leave.cur && sec.leave.cur !== sec.leave.saved, log: (t, m) => logEvent(t, m),
+  detectSynced: () => (EXTRA ? EXTRA.detect() : []), cloudDir: () => (EXTRA ? EXTRA.cloudDir() : ''), leaveDone, stageFile: (f) => (authState() === 'register' ? stageNewPc(f) : stageFromFile(f)) });
+let leaveBusyAt = 0, leaveBusy = false, leaveAllowed = false, shuttingDown = false;
+/** Shows the popup (instead of quitting / logging out) when it is needed. Returns true when the action must wait for the user. */
+function askLeave(kind) {
+  if (!LEAVE_ON() || shuttingDown || leaveAllowed) return false;
+  if (leaveBusy && Date.now() - leaveBusyAt < 600000) { showWin(); return true; }   // a popup that never answered (page reloaded / crashed) must not block quitting for ever
+  if (!win || win.isDestroyed() || win.webContents.isLoading() || !fs.existsSync(P.data()) || !LEAVE.shouldAsk()) return false;
+  leaveBusy = true; leaveBusyAt = Date.now(); showWin();
+  win.webContents.send('leave:ask', { kind, locked: !unlocked });
+  return true;
+}
+function leaveDone(kind, action) {
+  leaveBusy = false;
+  if (action !== 'go') return;
+  if (kind === 'quit') { leaveAllowed = true; quitting = true; app.quit(); } else lockNow(true);
+}
+function quitRequest() { if (askLeave('quit')) return; leaveAllowed = true; quitting = true; app.quit(); }
+function logoutRequest() { if (askLeave('logout')) return { asked: true, locked: false }; return { asked: false, locked: lockNow(true) }; }
+/** Windows is shutting down / restarting / signing out: no time for a popup. A quick encrypted copy goes to the app's own backup folder. */
+function shutdownBackup() {
+  try {
+    if (!fs.existsSync(P.data()) || !(sec.leave.cur && sec.leave.cur !== sec.leave.saved)) return;
+    const b = unlocked ? buildBackup() : buildSnapshot(); if (!b.encrypted) return;
+    fs.mkdirSync(P.backups(), { recursive: true, mode: 0o700 });
+    K.atomicWrite(path.join(P.backups(), `shutdown-${new Date().toISOString().replace(/[:.]/g, '-')}.mymoney`), b.text);
+    const olds = fs.readdirSync(P.backups()).filter((n) => n.startsWith('shutdown-')).sort(); olds.slice(0, Math.max(0, olds.length - 5)).forEach((n) => K.secureDelete(path.join(P.backups(), n)));
+    logEvent('backup.shutdown', {});
+  } catch (_) { /* never block the shutdown */ }
+}
+MINI = require('./mini').register({ BrowserWindow, ipcMain, globalShortcut, screen, getMain: () => win, showMain: showWin, isUnlocked: () => unlocked, getCfg: () => sec.mini, saveCfg: (p) => { Object.assign(sec.mini, p); saveSec(); } });
 handle('att:get', (id) => { V.str(id, 'id', { min: 32, max: 32 }); const { buf, mime } = loadAttachment(id); return { ok: true, mime, size: buf.length, b64: buf.toString('base64') }; });
 handle('att:saveCopy', async (id, label) => {
   V.str(id, 'id', { min: 32, max: 32 }); const { buf, mime } = loadAttachment(id);
@@ -1229,6 +1391,8 @@ handle('att:view', async (id) => {
 // ======================================================================
 // Window, tray, auto-lock
 // ======================================================================
+let trayKeepTest = null;
+const closeHides = () => (trayKeepTest !== null ? trayKeepTest : (!IS_TEST && !!tray && !!NS && !!NS.store.trayKeep));   // "Keep running in tray": the X only hides the window
 function createWindow() {
   win = new BrowserWindow({
     width: 1280, height: 820, minWidth: 980, minHeight: 640, title: 'MyMoney',
@@ -1242,16 +1406,22 @@ function createWindow() {
   });
   Menu.setApplicationMenu(null);
   applyProtection();                                        // always on for login / recovery / setup screens; optional afterwards
-  win.loadFile(INDEX);
+  { const q = {}; if (IS_TEST && !process.env.MYMONEY_FX) q.fx = 'off'; if ((IS_TEST || process.env.MYMONEY_NOTOUR === '1') && !process.env.MYMONEY_TOUR) q.tour = 'off'; win.loadFile(INDEX, Object.keys(q).length ? { query: q } : undefined); }        // tests: no animations (stable screenshots and timings)
   // "Keep running in tray" (default ON): the close button hides the window; notifications keep working. Quit from the tray menu.
-  win.on('close', (e) => { if (!quitting && !IS_TEST && tray && NS && NS.store.trayKeep) { e.preventDefault(); win.hide(); } });
+  win.on('close', (e) => {
+    if (quitting || shuttingDown) return;
+    if (closeHides()) { e.preventDefault(); win.hide(); return; }       // X only hides the app: no popup
+    if (askLeave('quit')) e.preventDefault();                                                           // X really closes the app: offer a backup first
+  });
+  win.on('query-session-end', () => { shuttingDown = true; setTimeout(() => { shuttingDown = false; }, 90000); });    // Windows is closing: never block it
+  win.on('session-end', () => { shuttingDown = true; shutdownBackup(); });
   win.on('closed', () => { win = null; });
-  win.webContents.on('did-finish-load', () => { if (NS) NS.refreshBadge(); });
+  win.webContents.on('did-finish-load', () => { leaveBusy = false; if (NS) NS.refreshBadge(); });
 }
 const TRAY_TXT = {
-  en: { open: 'Open MyMoney', dnd: 'Do not disturb', h1: 'For 1 hour', tom: 'Until tomorrow', forever: 'Until I turn it off', off: 'Turn off Do not disturb', lock: 'Lock', logout: 'Log out', quit: 'Quit' },
-  fr: { open: 'Ouvrir MyMoney', dnd: 'Ne pas déranger', h1: 'Pendant 1 heure', tom: 'Jusqu\u2019à demain', forever: 'Jusqu\u2019à ce que je le désactive', off: 'Désactiver Ne pas déranger', lock: 'Verrouiller', logout: 'Déconnexion', quit: 'Quitter' },
-  ar: { open: 'فتح MyMoney', dnd: 'عدم الإزعاج', h1: 'لمدة ساعة', tom: 'حتى الغد', forever: 'حتى أوقفه', off: 'إيقاف عدم الإزعاج', lock: 'قفل', logout: 'تسجيل الخروج', quit: 'إنهاء' },
+  en: { open: 'Open MyMoney', dnd: 'Do not disturb', h1: 'For 1 hour', tom: 'Until tomorrow', forever: 'Until I turn it off', off: 'Turn off Do not disturb', lock: 'Lock', logout: 'Log out', quit: 'Quit', mini: 'Mini window' },
+  fr: { open: 'Ouvrir MyMoney', dnd: 'Ne pas déranger', h1: 'Pendant 1 heure', tom: 'Jusqu\u2019à demain', forever: 'Jusqu\u2019à ce que je le désactive', off: 'Désactiver Ne pas déranger', lock: 'Verrouiller', logout: 'Déconnexion', quit: 'Quitter', mini: 'Mini-fenêtre' },
+  ar: { open: 'فتح MyMoney', dnd: 'عدم الإزعاج', h1: 'لمدة ساعة', tom: 'حتى الغد', forever: 'حتى أوقفه', off: 'إيقاف عدم الإزعاج', lock: 'قفل', logout: 'تسجيل الخروج', quit: 'إنهاء', mini: 'النافذة الصغيرة' },
 };
 function buildTrayMenu() {
   const x = TRAY_TXT[sec.lang] || TRAY_TXT.en, dnd = (k) => () => { if (NS) NS.setDnd(k); buildTrayMenu(); };
@@ -1259,8 +1429,9 @@ function buildTrayMenu() {
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: x.open, click: showWin },
     { label: x.dnd, type: 'submenu', submenu: [{ label: x.h1, click: dnd('1h') }, { label: x.tom, click: dnd('tomorrow') }, { label: x.forever, click: dnd('forever') }, ...(on ? [{ type: 'separator' }, { label: x.off, click: dnd('off') }] : [])] },
-    { label: x.lock, click: () => lockNow(false) }, { label: x.logout, click: () => lockNow(true) },
-    { type: 'separator' }, { label: x.quit, click: () => { quitting = true; app.quit(); } },
+    { label: x.mini, click: () => { if (MINI) MINI.toggle(); } },
+    { label: x.lock, click: () => lockNow(false) }, { label: x.logout, click: () => logoutRequest() },
+    { type: 'separator' }, { label: x.quit, click: () => quitRequest() },
   ]));
 }
 function createTray() {
@@ -1279,7 +1450,8 @@ if (!app.requestSingleInstanceLock()) {
     app.setAppUserModelId('com.mymoney.app');
     hardenSession(session.defaultSession);
     init();
-    createWindow(); createTray();
+    createWindow(); createTray(); if (MINI) MINI.init();
+    app.on('will-quit', () => { if (MINI) MINI.dispose(); });
     powerMonitor.on('lock-screen', () => lockNow(false));     // lock when the computer locks...
     powerMonitor.on('suspend', () => lockNow(false));         // ...or sleeps
     powerMonitor.on('resume', () => { if (mailq) mailq.tick().catch(() => {}); if (NS && NOTIF_AUTO()) NS.tick(); });
@@ -1298,8 +1470,15 @@ if (!app.requestSingleInstanceLock()) {
     app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
   });
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
-  app.on('before-quit', () => { quitting = true; try { if (U && U.state().status === 'ready') backupBeforeUpdate(U.state().ready); } catch (_) { /* ignore */ } wipe(dek); });
+  app.on('before-quit', (e) => { if (!quitting && !leaveAllowed && askLeave('quit')) { e.preventDefault(); return; } quitting = true; try { if (U && U.state().status === 'ready') backupBeforeUpdate(U.state().ready); } catch (_) { /* ignore */ } wipe(dek); });
 }
 
 // Test hook (development + MYMONEY_TEST only; no IPC surface): lets automated tests reload state from disk as if the app had restarted.
 if (IS_DEV && process.env.MYMONEY_TEST === '1') app.on('mymoney-test-restart', () => init());
+if (IS_DEV && (process.env.MYMONEY_TEST === '1' || process.env.MYMONEY_LEAVE === '1')) {         // development only: lets the automatic tests press "quit" / "log out" / "Windows shutdown"
+  app.on('mymoney-test-reset', () => { leaveAllowed = false; quitting = false; });      // the tests stub app.quit(): the flags it would have ended the process with must be cleared
+  app.on('mymoney-test-quit', (kind) => { leaveAllowed = false; quitting = false; if (kind === 'logout') logoutRequest(); else quitRequest(); });
+  app.on('mymoney-test-tray', (v) => { trayKeepTest = v; });
+  app.on('mymoney-test-sessionend', () => { shuttingDown = true; shutdownBackup(); });
+  app.on('mymoney-test-shutdown-reset', () => { shuttingDown = false; });
+}

@@ -3,12 +3,15 @@
 <head>
   <meta charset="UTF-8">
   <!-- Strict CSP (the main process also sends it as a header, adding frame-ancestors, which browsers ignore inside <meta>). No inline scripts, no inline styles, no network. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src blob:; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MyMoney</title>
   <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/futuristic.css">
+  <link rel="stylesheet" href="css/ux.css">
 </head>
 <body>
+  <a class="skip" id="skip-link" href="#view">Skip to content</a>
   <div class="app">
     <aside class="sidebar">
       <div class="brand"><span class="brand-ic">💰</span> MyMoney</div>
@@ -21,6 +24,7 @@
     </aside>
     <div class="content">
       <div class="topbar" id="topbar">
+        <button class="help-btn" id="help-btn" type="button" data-act="help-page" aria-label="Help">?</button>
         <button class="bell" id="bell-btn" type="button" aria-expanded="false"><span aria-hidden="true">🔔</span><b id="bell-badge" class="bell-badge" hidden></b></button>
         <div class="np-panel" id="bell-panel" role="dialog" hidden></div>
       </div>
@@ -37,12 +41,44 @@
   <script src="js/i18n.js"></script>
   <script src="js/ui.js"></script>
   <script src="js/views.js"></script>
+  <script src="js/undo.js"></script>
   <script src="vendor/qrcode.js"></script>
   <script src="js/app.js"></script>
   <script src="js/gold.js"></script>
   <script src="../notifications/catalog.js"></script>
   <script src="js/notif.js"></script>
   <script src="js/secure.js"></script>
+  <script src="../invoice/parse.js"></script>
+  <script src="js/inv-scan.js"></script>
+  <script src="js/inv.js"></script>
+  <script src="../modules/logic.js"></script>
+  <script src="../modules/more.js"></script>
+  <script src="../modules/check.js"></script>
+  <script src="../modules/importer.js"></script>
+  <script src="js/t-home.js"></script>
+  <script src="js/t-a.js"></script>
+  <script src="js/t-b.js"></script>
+  <script src="js/t-c.js"></script>
+  <script src="js/mods.js"></script>
+  <script src="js/mods-a.js"></script>
+  <script src="js/mods-b.js"></script>
+  <script src="js/mods-c.js"></script>
+  <script src="js/t-d.js"></script>
+  <script src="js/t-e.js"></script>
+  <script src="js/t-f.js"></script>
+  <script src="js/help.js"></script>
+  <script src="js/help-en.js"></script>
+  <script src="js/help-fr.js"></script>
+  <script src="js/help-ar.js"></script>
+  <script src="js/mods-d.js"></script>
+  <script src="js/mods-e.js"></script>
+  <script src="js/tours.js"></script>
+  <script src="js/tour.js"></script>
+  <script src="js/help-ui.js"></script>
+  <script src="js/ux.js"></script>
+  <script src="js/a11y.js"></script>
+  <script src="js/leave-ui.js"></script>
   <script src="js/auth.js"></script>
+  <script src="js/fx.js"></script>
 </body>
 </html>
