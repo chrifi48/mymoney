@@ -48,3 +48,6 @@ shots/
 .claude/
 .vscode/
 .idea/
+
+# kept local: needs a token with the "workflow" scope to be pushed
+.github/workflows/pages.yml
